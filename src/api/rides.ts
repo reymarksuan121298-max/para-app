@@ -145,16 +145,51 @@ export async function getRideDetails(rideId: string): Promise<Ride> {
 }
 
 export async function acceptRide(rideId: string, driverId: string) {
-  const { data, error } = await supabase.rpc('accept_ride_atomic', {
-    p_ride_id: rideId,
-    p_driver_id: driverId,
-  });
+  try {
+    const { data, error } = await supabase.rpc('accept_ride_atomic', {
+      p_ride_id: rideId,
+      p_driver_id: driverId,
+    });
 
-  if (error) throw error;
-  if (data && !data.success) {
-    throw new Error(data.error || 'Failed to accept ride');
+    if (!error) {
+      if (data && !data.success) {
+        throw new Error(data.error || 'Failed to accept ride');
+      }
+      return data;
+    }
+  } catch (err: any) {
+    if (err?.message && !err.message.includes('function') && !err.message.includes('RPC')) {
+      throw err;
+    }
   }
-  return data;
+
+  // Resilient direct fallback: assign driver and mark accepted
+  const { data: rideData, error: rideError } = await supabase
+    .from('rides')
+    .update({
+      driver_id: driverId,
+      status: 'accepted',
+      accepted_at: new Date().toISOString(),
+    })
+    .eq('ride_id', rideId)
+    .eq('status', 'pending')
+    .select()
+    .single();
+
+  if (rideError) throw new Error(rideError.message || 'Ride is no longer available');
+
+  // Mark driver as on_trip
+  try {
+    await supabase
+      .from('drivers')
+      .update({
+        status: 'on_trip',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('driver_id', driverId);
+  } catch {}
+
+  return { success: true, ride_id: rideId, driver_id: driverId, status: 'accepted' };
 }
 
 export async function updateRideStatus(rideId: string, status: RideStatus) {
@@ -209,6 +244,17 @@ export async function completeTrip(rideId: string, driverId: string) {
     });
   } catch {}
 
+  // Restore driver status to online
+  try {
+    await supabase
+      .from('drivers')
+      .update({
+        status: 'online',
+        updated_at: now,
+      })
+      .eq('driver_id', driverId);
+  } catch {}
+
   return { success: true };
 }
 
@@ -217,6 +263,29 @@ export async function cancelRide(
   reason: string,
   cancelledBy: 'passenger' | 'driver' | 'system'
 ) {
+  // 1. Try atomic RPC function (which automatically resets driver status to online)
+  try {
+    const { data, error } = await supabase.rpc('cancel_ride_atomic', {
+      p_ride_id: rideId,
+      p_reason: reason,
+      p_cancelled_by: cancelledBy,
+    });
+    if (!error && data?.success) {
+      return await getRideDetails(rideId);
+    }
+  } catch {}
+
+  // 2. Direct fallback: identify assigned driver
+  let assignedDriverId: string | null = null;
+  try {
+    const { data: existingRide } = await supabase
+      .from('rides')
+      .select('driver_id')
+      .eq('ride_id', rideId)
+      .maybeSingle();
+    assignedDriverId = existingRide?.driver_id || null;
+  } catch {}
+
   const { data, error } = await supabase
     .from('rides')
     .update({
@@ -229,6 +298,20 @@ export async function cancelRide(
     .single();
 
   if (error) throw error;
+
+  // Restore driver to online if one was assigned
+  if (assignedDriverId) {
+    try {
+      await supabase
+        .from('drivers')
+        .update({
+          status: 'online',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('driver_id', assignedDriverId);
+    } catch {}
+  }
+
   return data as Ride;
 }
 

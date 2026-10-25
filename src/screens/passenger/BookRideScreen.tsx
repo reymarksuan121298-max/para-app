@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -6,6 +6,8 @@ import {
   SafeAreaView,
   ScrollView,
   TouchableOpacity,
+  Modal,
+  Alert,
 } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { PassengerStackParamList, LocationItem } from '../../types';
@@ -21,6 +23,9 @@ import { requestRide } from '../../api/rides';
 import { useAuthStore } from '../../store/authStore';
 import { useRideStore } from '../../store/rideStore';
 import { useFareSettings } from '../../hooks/useFareSettings';
+import { isInsideRegion12 } from '../../utils/regions';
+import { phMobileNumberSchema } from '../../utils/validators';
+import { supabase } from '../../api/supabaseClient';
 
 import { Input } from '../../components/common/Input';
 import { useTheme } from '../../hooks/useTheme';
@@ -29,7 +34,9 @@ import { getErrorMessage } from '../../utils/errors';
 type Props = NativeStackScreenProps<PassengerStackParamList, 'BookRide'>;
 
 export const BookRideScreen: React.FC<Props> = ({ navigation }) => {
+  const user = useAuthStore((s) => s.user);
   const passenger = useAuthStore((s) => s.passenger);
+  const refreshProfile = useAuthStore((s) => s.refreshProfile);
   const setActiveRide = useRideStore((s) => s.setActiveRide);
   const { settings: fareSettings } = useFareSettings();
   const { colors } = useTheme();
@@ -44,6 +51,12 @@ export const BookRideScreen: React.FC<Props> = ({ navigation }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Phone requirement modal state
+  const [showPhoneModal, setShowPhoneModal] = useState(false);
+  const [phoneInput, setPhoneInput] = useState('');
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [savingPhone, setSavingPhone] = useState(false);
+
   // Compute live fare estimate
   const fareEstimate =
     pickup && dropoff
@@ -57,27 +70,14 @@ export const BookRideScreen: React.FC<Props> = ({ navigation }) => {
         )
       : null;
 
-  const handleConfirmBooking = async () => {
+  const submitBooking = async (overriddenPhone?: string) => {
     if (!pickup || !dropoff) {
       setError('Please select both pickup point and destination');
       return;
     }
 
-    // Regional trip distance restriction (max 30 km for tricycle service)
-    const tripDistKm = calculateDistanceKm(
-      Number(pickup.latitude),
-      Number(pickup.longitude),
-      Number(dropoff.latitude),
-      Number(dropoff.longitude)
-    );
-
-    if (tripDistKm > 30.0) {
-      setError('Selected trip exceeds the local tricycle service region (Max 30 km). Please pick local points.');
-      return;
-    }
-
     if (!passenger?.passenger_id) {
-      setError('Passenger profile not found. Please re-login.');
+      setError('Passenger profile not found. Please sign in again.');
       return;
     }
 
@@ -112,6 +112,82 @@ export const BookRideScreen: React.FC<Props> = ({ navigation }) => {
     }
   };
 
+  const handleConfirmBooking = async () => {
+    if (!pickup || !dropoff) {
+      setError('Please select both pickup point and destination');
+      return;
+    }
+
+    // 1. Geographic validation: Must be strictly within Region 12
+    if (!isInsideRegion12(Number(pickup.latitude), Number(pickup.longitude))) {
+      setError('Pickup location must be within Region 12 (SOCCSKSARGEN).');
+      return;
+    }
+
+    if (!isInsideRegion12(Number(dropoff.latitude), Number(dropoff.longitude))) {
+      setError('Destination must be within Region 12 (SOCCSKSARGEN).');
+      return;
+    }
+
+    // 2. Regional trip distance restriction (max 30 km for tricycle service)
+    const tripDistKm = calculateDistanceKm(
+      Number(pickup.latitude),
+      Number(pickup.longitude),
+      Number(dropoff.latitude),
+      Number(dropoff.longitude)
+    );
+
+    if (tripDistKm > 30.0) {
+      setError('Selected trip exceeds the local tricycle service region (Max 30 km). Please pick local points.');
+      return;
+    }
+
+    // 3. Required Phone Number check (so driver can call passenger)
+    const hasValidPhone = user?.phone && phMobileNumberSchema.safeParse(user.phone).success;
+    if (!hasValidPhone) {
+      setPhoneInput(user?.phone || '');
+      setPhoneError(null);
+      setShowPhoneModal(true);
+      return;
+    }
+
+    await submitBooking();
+  };
+
+  const handleSavePhoneAndProceed = async () => {
+    const parseResult = phMobileNumberSchema.safeParse(phoneInput.trim());
+    if (!parseResult.success) {
+      setPhoneError('Please enter a valid 11-digit mobile number (e.g. 09171234567)');
+      return;
+    }
+
+    const validatedPhone = parseResult.data;
+    if (!user?.user_id) return;
+
+    try {
+      setSavingPhone(true);
+      setPhoneError(null);
+
+      const { error: updateErr } = await supabase
+        .from('users')
+        .update({
+          phone: validatedPhone,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('user_id', user.user_id);
+
+      if (updateErr) throw updateErr;
+
+      await refreshProfile();
+      setShowPhoneModal(false);
+      await submitBooking(validatedPhone);
+    } catch (err) {
+      setPhoneError(getErrorMessage(err, 'Failed to update phone number'));
+    } finally {
+      setSavingPhone(false);
+    }
+  };
+
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
       <Header title="Book a Tricycle" onBack={() => navigation.goBack()} />
@@ -128,7 +204,7 @@ export const BookRideScreen: React.FC<Props> = ({ navigation }) => {
           >
             <Text style={styles.pointDot}>🟢</Text>
             <View style={styles.selectorDetails}>
-              <Text style={styles.selectorLabel}>PICKUP LOCATION</Text>
+              <Text style={styles.selectorLabel}>PICKUP LOCATION (REGION 12)</Text>
               <Text style={[styles.selectorValue, { color: pickup ? colors.textPrimary : colors.textMuted }]}>
                 {pickup ? pickup.name || pickup.address : 'Select pickup point...'}
               </Text>
@@ -158,7 +234,7 @@ export const BookRideScreen: React.FC<Props> = ({ navigation }) => {
           >
             <Text style={styles.pointDot}>🔴</Text>
             <View style={styles.selectorDetails}>
-              <Text style={styles.selectorLabel}>DESTINATION</Text>
+              <Text style={styles.selectorLabel}>DESTINATION (REGION 12)</Text>
               <Text style={[styles.selectorValue, { color: dropoff ? colors.textPrimary : colors.textMuted }]}>
                 {dropoff ? dropoff.name || dropoff.address : 'Select destination...'}
               </Text>
@@ -218,13 +294,57 @@ export const BookRideScreen: React.FC<Props> = ({ navigation }) => {
       {/* Location Picker Modal */}
       <LocationPickerModal
         visible={pickerMode !== null}
-        title={pickerMode === 'pickup' ? 'Select Pickup Point' : 'Select Destination'}
+        title={pickerMode === 'pickup' ? 'Select Pickup Point (Region 12)' : 'Select Destination (Region 12)'}
         onSelect={(loc) => {
           if (pickerMode === 'pickup') setPickup(loc);
           else setDropoff(loc);
         }}
         onClose={() => setPickerMode(null)}
       />
+
+      {/* Required Phone Number Modal */}
+      <Modal visible={showPhoneModal} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
+            <Text style={styles.modalEmoji}>📱</Text>
+            <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
+              Mobile Number Required
+            </Text>
+            <Text style={[styles.modalSubtitle, { color: colors.textSecondary }]}>
+              Please enter your 11-digit mobile phone number so your tricycle driver can contact you when arriving at your pickup point.
+            </Text>
+
+            <Input
+              label="Mobile Number"
+              placeholder="e.g. 09171234567"
+              value={phoneInput}
+              onChangeText={(text) => {
+                setPhoneInput(text);
+                setPhoneError(null);
+              }}
+              keyboardType="phone-pad"
+              error={phoneError || undefined}
+              containerStyle={styles.phoneInputBox}
+            />
+
+            <View style={styles.modalActions}>
+              <Button
+                title="Cancel"
+                variant="outline"
+                onPress={() => setShowPhoneModal(false)}
+                style={styles.modalCancelBtn}
+              />
+              <Button
+                title="Save & Book"
+                variant="primary"
+                onPress={handleSavePhoneAndProceed}
+                loading={savingPhone}
+                style={styles.modalSaveBtn}
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -266,10 +386,6 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     ...typography.bodyBold,
     color: colors.textPrimary,
     marginTop: 2,
-  },
-  placeholderText: {
-    color: colors.textMuted,
-    fontWeight: 'normal',
   },
   changeAction: {
     ...typography.captionBold,
@@ -350,5 +466,52 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
   confirmBtn: {
     marginTop: spacing.md,
     marginBottom: spacing.xl,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    justifyContent: 'center',
+    padding: spacing.lg,
+  },
+  modalCard: {
+    borderRadius: borderRadius.lg,
+    padding: spacing.lg,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+    elevation: 8,
+    alignItems: 'center',
+  },
+  modalEmoji: {
+    fontSize: 38,
+    marginBottom: spacing.xs,
+  },
+  modalTitle: {
+    ...typography.heading3,
+    textAlign: 'center',
+    marginBottom: spacing.xs,
+  },
+  modalSubtitle: {
+    ...typography.body,
+    fontSize: 13,
+    textAlign: 'center',
+    marginBottom: spacing.md,
+    lineHeight: 18,
+  },
+  phoneInputBox: {
+    width: '100%',
+    marginBottom: spacing.md,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    width: '100%',
+  },
+  modalCancelBtn: {
+    flex: 1,
+  },
+  modalSaveBtn: {
+    flex: 2,
   },
 });

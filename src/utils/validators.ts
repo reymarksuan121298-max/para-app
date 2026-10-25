@@ -40,6 +40,20 @@ export const zodResolver =
     return { values: {}, errors: errors as FieldErrors<TValues> };
   };
 
+export const phMobileNumberSchema = z
+  .string()
+  .trim()
+  .min(1, 'Mobile phone number is required')
+  .regex(
+    /^(09|\+639)\d{9}$/,
+    'Please enter a valid 11-digit Philippine mobile number (e.g. 09171234567)'
+  );
+
+export const passengerProfileEditSchema = z.object({
+  name: z.string().trim().min(2, 'Name must be at least 2 characters'),
+  phone: phMobileNumberSchema,
+});
+
 export const loginSchema = z.object({
   email: z
     .string()
@@ -54,7 +68,7 @@ export const registerPassengerSchema = z.object({
     .string()
     .min(1, 'Email is required')
     .email('Please enter a valid email address'),
-  phone: z.string().min(10, 'Please enter a valid mobile number'),
+  phone: phMobileNumberSchema,
   password: z.string().min(6, 'Password must be at least 6 characters'),
 });
 
@@ -64,7 +78,7 @@ export const registerDriverSchema = z.object({
     .string()
     .min(1, 'Email is required')
     .email('Please enter a valid email address'),
-  phone: z.string().min(10, 'Please enter a valid mobile number'),
+  phone: phMobileNumberSchema,
   password: z.string().min(6, 'Password must be at least 6 characters'),
   license_number: z.string().min(4, 'License number is required'),
   vehicle_number: z.string().min(3, 'Vehicle / Plate number is required'),
@@ -200,7 +214,7 @@ export const adminCreateUserSchema = z.object({
     .string()
     .min(1, 'Email is required')
     .email('Please enter a valid email address'),
-  phone: z.string().min(10, 'Please enter a valid mobile number'),
+  phone: phMobileNumberSchema,
   role: z.enum(['passenger', 'driver', 'admin']),
   // Required so the created account has real Supabase Auth credentials and can
   // actually sign in (profiles without an auth user can never authenticate).
@@ -211,3 +225,4 @@ export const adminCreateUserSchema = z.object({
 });
 
 export type AdminCreateUserFormData = z.infer<typeof adminCreateUserSchema>;
+export type PassengerProfileEditFormData = z.infer<typeof passengerProfileEditSchema>;

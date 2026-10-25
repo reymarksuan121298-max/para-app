@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -20,6 +20,8 @@ import { supabase } from '../../api/supabaseClient';
 import { SidebarDrawer } from '../../components/common/SidebarDrawer';
 import { useTheme } from '../../hooks/useTheme';
 import { ProfileAvatar } from '../../components/common/ProfileAvatar';
+import { getDriverEarningsSummary } from '../../api/drivers';
+import { formatCurrency } from '../../utils/fareCalculator';
 import {
   vehicleInfoSchema,
   zodResolver,
@@ -37,8 +39,22 @@ export const DriverProfileScreen: React.FC = () => {
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Seat capacity is typed as text; the resolver converts it to a number when
-  // the form is submitted.
+  // Earnings & trips summary state
+  const [summary, setSummary] = useState({
+    todayTotal: 0,
+    todayTrips: 0,
+    weekTotal: 0,
+    allTimeTotal: 0,
+    totalTrips: 0,
+  });
+
+  useEffect(() => {
+    if (!driver?.driver_id) return;
+    getDriverEarningsSummary(driver.driver_id)
+      .then(setSummary)
+      .catch(() => {});
+  }, [driver?.driver_id]);
+
   const { control, handleSubmit, reset } = useForm<
     VehicleInfoFormValues,
     unknown,
@@ -50,7 +66,6 @@ export const DriverProfileScreen: React.FC = () => {
   });
 
   const handleOpenEdit = () => {
-    // Re-seed the fields from the latest driver record every time it opens.
     reset({
       vehicle_number:
         driver?.vehicle_number === 'PENDING' ? '' : driver?.vehicle_number || '',
@@ -71,7 +86,6 @@ export const DriverProfileScreen: React.FC = () => {
         .update({
           vehicle_number: values.vehicle_number.toUpperCase(),
           license_number: values.license_number.toUpperCase(),
-          // Parsed and range-checked by the resolver — never `NaN`.
           seat_capacity: values.seat_capacity,
           is_verified: true,
           updated_at: new Date().toISOString(),
@@ -123,12 +137,33 @@ export const DriverProfileScreen: React.FC = () => {
           <Text style={styles.tapToChangeText}>Tap photo to change</Text>
           <Text style={[styles.userName, { color: colors.textPrimary }]}>{user?.name || 'Driver'}</Text>
           <Text style={[styles.userEmail, { color: colors.textSecondary }]}>{user?.email}</Text>
-          <View style={styles.tagRow}>
-            <View style={styles.roleTag}>
-              <Text style={styles.roleText}>TRICYCLE DRIVER</Text>
+          
+          <View style={styles.roleTag}>
+            <Text style={styles.roleText}>TRICYCLE DRIVER</Text>
+          </View>
+
+          {/* Star Rating, Trips & Lifetime Earnings Banner */}
+          <View style={styles.statsBanner}>
+            <View style={styles.statBox}>
+              <Text style={styles.statBoxIcon}>★</Text>
+              <Text style={styles.statBoxValue}>{driver?.rating_avg?.toFixed(1) || '5.0'}</Text>
+              <Text style={styles.statBoxLabel}>Rating</Text>
             </View>
-            <View style={styles.ratingTag}>
-              <Text style={styles.ratingText}>★ {driver?.rating_avg?.toFixed(1) || '5.0'}</Text>
+
+            <View style={styles.statBoxSeparator} />
+
+            <View style={styles.statBox}>
+              <Text style={styles.statBoxIcon}>🛺</Text>
+              <Text style={styles.statBoxValue}>{summary.totalTrips || driver?.total_trips || 0}</Text>
+              <Text style={styles.statBoxLabel}>Completed Trips</Text>
+            </View>
+
+            <View style={styles.statBoxSeparator} />
+
+            <View style={styles.statBox}>
+              <Text style={styles.statBoxIcon}>💰</Text>
+              <Text style={styles.statBoxValue}>{formatCurrency(summary.allTimeTotal)}</Text>
+              <Text style={styles.statBoxLabel}>Total Earned</Text>
             </View>
           </View>
         </Card>
@@ -260,6 +295,7 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
   profileCard: {
     alignItems: 'center',
     paddingVertical: spacing.lg,
+    paddingHorizontal: spacing.md,
   },
   avatarCircle: {
     width: 72,
@@ -291,30 +327,56 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     color: colors.textSecondary,
     marginTop: 2,
   },
-  tagRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-  },
   roleTag: {
     backgroundColor: colors.primarySubtle,
     paddingHorizontal: spacing.md,
     paddingVertical: 4,
     borderRadius: borderRadius.full,
+    marginTop: spacing.xs,
+    marginBottom: spacing.md,
   },
   roleText: {
     ...typography.captionBold,
     color: colors.primaryDark,
   },
-  ratingTag: {
-    backgroundColor: colors.warningBg,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 4,
-    borderRadius: borderRadius.full,
+  statsBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#0F172A',
+    borderRadius: borderRadius.lg,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.sm,
+    width: '100%',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 4,
   },
-  ratingText: {
-    ...typography.captionBold,
-    color: colors.secondaryDark,
+  statBox: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  statBoxIcon: {
+    fontSize: 16,
+    color: '#F59E0B',
+    marginBottom: 2,
+  },
+  statBoxValue: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#F8FAFC',
+  },
+  statBoxLabel: {
+    ...typography.caption,
+    fontSize: 10,
+    color: '#94A3B8',
+    marginTop: 2,
+  },
+  statBoxSeparator: {
+    width: 1,
+    height: 32,
+    backgroundColor: '#334155',
   },
   sectionHeaderRow: {
     flexDirection: 'row',

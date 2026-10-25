@@ -72,15 +72,64 @@ export const DriverDashboardScreen: React.FC<any> = ({ navigation }) => {
     todayTrips: 0,
     weekTotal: 0,
   });
+  const [activeOngoingTrip, setActiveOngoingTrip] = useState<Ride | null>(null);
 
   const isOnline = status === 'online';
 
-  // Synchronize initial status from driver profile
+  // Inspect if driver currently has an active trip and auto-heal orphaned 'on_trip' status
   useEffect(() => {
-    if (driver?.status && driver.status !== status) {
-      useDriverStore.getState().setStatus(driver.status);
-    }
-  }, [driver?.status]);
+    if (!driver?.driver_id) return;
+
+    const checkOngoingTrip = async () => {
+      try {
+        const { data: ongoing } = await supabase
+          .from('rides')
+          .select('*, passenger:passengers(*, user:users(*))')
+          .eq('driver_id', driver.driver_id)
+          .in('status', ['accepted', 'en_route_to_pickup', 'in_progress'])
+          .order('requested_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (ongoing) {
+          setActiveOngoingTrip(ongoing as Ride);
+          useDriverStore.getState().setStatus('on_trip');
+        } else {
+          setActiveOngoingTrip(null);
+          // Auto-heal orphaned 'on_trip' status if no actual active ride exists
+          if (useDriverStore.getState().status === 'on_trip' || driver.status === 'on_trip') {
+            useDriverStore.getState().setStatus('online');
+            await supabase
+              .from('drivers')
+              .update({ status: 'online', updated_at: new Date().toISOString() })
+              .eq('driver_id', driver.driver_id);
+          }
+        }
+      } catch {}
+    };
+
+    checkOngoingTrip();
+
+    const sub = supabase
+      .channel(`driver_ongoing_rides_${driver.driver_id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'rides',
+          filter: `driver_id=eq.${driver.driver_id}`,
+        },
+        () => {
+          checkOngoingTrip();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      sub.unsubscribe();
+    };
+  }, [driver?.driver_id]);
 
   // Broadcast driver GPS coordinates while online
   useDriverLocation(driver?.driver_id, isOnline);
@@ -255,8 +304,9 @@ export const DriverDashboardScreen: React.FC<any> = ({ navigation }) => {
       setIncomingRequest(null);
       navigation.navigate('ActiveTrip', { rideId: ride.ride_id });
     } catch (err) {
-      Alert.alert('Ride Unavailable', getErrorMessage(err, 'Ride was accepted by another driver.'));
-      setIncomingRequest(null);
+      Alert.alert('Booking Error', getErrorMessage(err, 'Unable to accept this ride.'));
+      // Critical fix: register in declinedRideIds so the 3s polling timer does not repeatedly pop up
+      declineRequest(ride.ride_id);
     }
   };
 
@@ -333,6 +383,26 @@ export const DriverDashboardScreen: React.FC<any> = ({ navigation }) => {
       />
 
       <View style={styles.mainContainer}>
+        {/* Ongoing Active Trip Resume Banner */}
+        {activeOngoingTrip && (
+          <TouchableOpacity
+            style={[styles.ongoingTripBanner, { backgroundColor: colors.primaryDark }]}
+            activeOpacity={0.85}
+            onPress={() => navigation.navigate('ActiveTrip', { rideId: activeOngoingTrip.ride_id })}
+          >
+            <View style={styles.ongoingTripLeft}>
+              <View style={styles.ongoingTripPulse} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.ongoingTripTitle}>Active Ongoing Trip</Text>
+                <Text style={styles.ongoingTripSub} numberOfLines={1}>
+                  Pickup: {activeOngoingTrip.pickup_address}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.ongoingTripAction}>Resume Trip →</Text>
+          </TouchableOpacity>
+        )}
+
         {/* Real-Time Live Cash Counter Banner */}
         <Card style={styles.cashCounterHeroCard}>
           <View style={styles.cashCounterHeader}>
@@ -626,5 +696,45 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     transform: [{ scaleX: 0.68 }, { scaleY: 0.68 }],
     marginLeft: -4,
     marginRight: -6,
+  },
+  ongoingTripBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: borderRadius.md,
+    marginBottom: spacing.xs,
+    borderWidth: 1,
+    borderColor: '#38BDF8',
+  },
+  ongoingTripLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: spacing.sm,
+  },
+  ongoingTripPulse: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#38BDF8',
+    marginRight: spacing.sm,
+  },
+  ongoingTripTitle: {
+    ...typography.captionBold,
+    color: '#F8FAFC',
+    fontSize: 12,
+  },
+  ongoingTripSub: {
+    ...typography.caption,
+    color: '#94A3B8',
+    fontSize: 10,
+    marginTop: 1,
+  },
+  ongoingTripAction: {
+    ...typography.captionBold,
+    color: '#38BDF8',
+    fontSize: 12,
   },
 });

@@ -38,8 +38,34 @@ export const TrackRideScreen: React.FC<Props> = ({ route, navigation }) => {
     if (ride?.status === 'completed') {
       setShowRatingModal(true);
       setActiveRide(null);
+    } else if (ride?.status === 'cancelled') {
+      setActiveRide(null);
+      Alert.alert(
+        'Ride Cancelled',
+        ride.cancel_reason
+          ? `This trip was cancelled: "${ride.cancel_reason}"`
+          : 'This trip booking has been cancelled.',
+        [
+          {
+            text: 'Return Home',
+            onPress: () => navigation.navigate('PassengerHome'),
+          },
+        ]
+      );
+    } else if (ride?.status === 'expired') {
+      setActiveRide(null);
+      Alert.alert(
+        'Booking Expired',
+        'No nearby driver was able to accept your booking request in time. Please try booking again.',
+        [
+          {
+            text: 'Return Home',
+            onPress: () => navigation.navigate('PassengerHome'),
+          },
+        ]
+      );
     }
-  }, [ride?.status, setActiveRide]);
+  }, [ride?.status, ride?.cancel_reason, setActiveRide, navigation]);
 
   const handleCancelRide = () => {
     Alert.alert(
@@ -116,7 +142,10 @@ export const TrackRideScreen: React.FC<Props> = ({ route, navigation }) => {
         }
       : null;
 
-  const canCancel = ride.status === 'pending' || ride.status === 'accepted';
+  const canCancel =
+    ride.status === 'pending' ||
+    ride.status === 'accepted' ||
+    ride.status === 'en_route_to_pickup';
 
   return (
     <SafeAreaView style={styles.safeArea}>

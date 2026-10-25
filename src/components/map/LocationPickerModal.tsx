@@ -8,6 +8,7 @@ import {
   ScrollView,
   TouchableOpacity,
   SafeAreaView,
+  Alert,
 } from 'react-native';
 import { borderRadius, typography, spacing, Colors } from '../../theme';
 import { useTheme } from '../../hooks/useTheme';
@@ -26,9 +27,7 @@ interface LocationPickerModalProps {
 
 import { getSavedPlaces, SavedPlace } from '../../utils/savedLocations';
 import {
-  PHILIPPINE_REGIONS,
-  PhilippineRegion,
-  DEFAULT_REGION,
+  REGION_12,
   isPointInsideRegion,
 } from '../../utils/regions';
 
@@ -40,7 +39,6 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
 }) => {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const [selectedRegion, setSelectedRegion] = useState<PhilippineRegion>(DEFAULT_REGION);
   const [search, setSearch] = useState('');
   const [results, setResults] = useState<LocationItem[]>([]);
   const [searching, setSearching] = useState(false);
@@ -53,7 +51,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     }
   }, [visible]);
 
-  // Region-by-region search across the Philippines
+  // Region 12 search exclusively
   useEffect(() => {
     if (!search || search.trim().length < 2) {
       setResults([]);
@@ -64,14 +62,10 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       try {
         setSearching(true);
         const term = search.trim();
-        
-        const isInsidePhilippines = (lat: number, lon: number) => {
-          return lat >= 4.5 && lat <= 21.5 && lon >= 116.0 && lon <= 127.0;
-        };
 
-        // 1. Nominatim search strictly bounded to the selected region's viewbox
+        // 1. Nominatim search strictly bounded to Region 12 viewbox
         const nominatimPromise = fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(term)}&addressdetails=1&limit=25&countrycodes=ph&viewbox=${selectedRegion.viewbox}&bounded=${selectedRegion.id === 'all-ph' ? '0' : '1'}`,
+          `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(term)}&addressdetails=1&limit=25&countrycodes=ph&viewbox=${REGION_12.viewbox}&bounded=1`,
           {
             headers: {
               'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -80,9 +74,9 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
           }
         ).then((r) => r.json()).catch(() => []);
 
-        // 2. Photon Geocoder (OSM POI search centered on selected region)
+        // 2. Photon Geocoder (OSM POI search centered on Region 12)
         const photonPromise = fetch(
-          `https://photon.komoot.io/api/?q=${encodeURIComponent(term)}&lat=${selectedRegion.centerLat}&lon=${selectedRegion.centerLng}&limit=20`
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(term)}&lat=${REGION_12.centerLat}&lon=${REGION_12.centerLng}&limit=20`
         ).then((r) => r.json()).catch(() => ({ features: [] }));
 
         const [nominatimData, photonData] = await Promise.all([nominatimPromise, photonPromise]);
@@ -122,12 +116,12 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             (lower.includes('security') && (lower.includes('agency') || lower.includes('services') || lower.includes('corp') || lower.includes('inc')));
         };
 
-        // Process Nominatim results (Agencies, Security Agencies, Schools, Buildings, Places)
+        // Process Nominatim results strictly within Region 12
         if (Array.isArray(nominatimData)) {
           nominatimData.forEach((item: any) => {
             const lat = parseFloat(item.lat);
             const lon = parseFloat(item.lon);
-            if (!isInsidePhilippines(lat, lon)) return; // Strictly ignore anything outside the Philippines
+            if (!isPointInsideRegion(lat, lon)) return; // Strictly ignore locations outside Region 12
 
             const placeType = item.type || item.class || '';
             const rawName = item.namedetails?.name || item.display_name.split(',')[0];
@@ -165,15 +159,14 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
           });
         }
 
-        // Process Photon POI results (Agencies, Security Agencies, Buildings, Landmarks)
+        // Process Photon POI results strictly within Region 12
         if (photonData?.features && Array.isArray(photonData.features)) {
           photonData.features.forEach((feat: any) => {
             const props = feat.properties;
             const coords = feat.geometry?.coordinates;
             if (coords && coords.length >= 2) {
               const [lon, lat] = coords;
-              if (!isInsidePhilippines(lat, lon)) return; // Strictly ignore anything outside the Philippines
-              if (props.country && props.country.toLowerCase() !== 'philippines' && props.countrycode !== 'PH') return;
+              if (!isPointInsideRegion(lat, lon)) return; // Strictly ignore locations outside Region 12
 
               const name = props.name || props.street || props.district || 'Location';
               const osmValue = props.osm_value || '';
@@ -196,7 +189,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                 iconType = '🚏';
               }
 
-              const addressParts = [props.name, props.street, props.district, props.city, props.state, 'Philippines']
+              const addressParts = [props.name, props.street, props.district, props.city, props.state, 'Region XII']
                 .filter(Boolean)
                 .join(', ');
 
@@ -205,7 +198,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                 combinedMap.set(key, {
                   location_id: `phot-${props.osm_id || Math.random()}`,
                   name: `${iconType} ${name}`,
-                  address: addressParts || `${name}, Philippines`,
+                  address: addressParts || `${name}, Region XII`,
                   latitude: lat,
                   longitude: lon,
                   is_popular: iconType === '🏛️' || iconType === '🛡️',
@@ -217,13 +210,6 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         }
 
         const allResults = Array.from(combinedMap.values());
-        // Prioritize and sort locations inside the selected region first
-        allResults.sort((a, b) => {
-          const aInRegion = isPointInsideRegion(Number(a.latitude), Number(a.longitude), selectedRegion) ? 1 : 0;
-          const bInRegion = isPointInsideRegion(Number(b.latitude), Number(b.longitude), selectedRegion) ? 1 : 0;
-          return bInRegion - aInRegion;
-        });
-
         setResults(allResults);
       } catch {
         // ignore network errors
@@ -233,7 +219,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [search, selectedRegion]);
+  }, [search]);
 
   const handleUseCurrentLocation = async () => {
     try {
@@ -241,6 +227,15 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       const coords = await getCurrentCoordinates();
 
       if (coords) {
+        if (!isPointInsideRegion(coords.latitude, coords.longitude)) {
+          Alert.alert(
+            'Location Outside Service Area',
+            'Your current GPS location is outside Region 12 (SOCCSKSARGEN). PARA Tricycle operates exclusively within Region 12. Please select a pickup point in Region 12.'
+          );
+          setGettingLocation(false);
+          return;
+        }
+
         const { name, fullAddress } = await reverseGeocode(coords.latitude, coords.longitude);
         const currentLocItem: LocationItem = {
           location_id: `gps-${Date.now()}`,
@@ -256,7 +251,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         onSelect(currentLocItem);
         onClose();
       } else {
-        // Fallback default coordinates if permission was denied or GPS unavailable
+        // Fallback default coordinates within Makilala, Region 12
         const fallbackItem: LocationItem = {
           location_id: `gps-fallback-${Date.now()}`,
           name: '📍 Current Location',
@@ -338,65 +333,41 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             </View>
           )}
 
-          {/* Region-by-Region Selection Bar */}
+          {/* Region 12 Service Area Bar */}
           <View style={styles.regionBarContainer}>
             <View style={styles.regionBarHeader}>
-              <Text style={styles.regionBarTitle}>OPERATING REGION</Text>
-              <Text style={styles.regionActiveBadge}>{selectedRegion.code}</Text>
+              <Text style={styles.regionBarTitle}>SERVICE AREA</Text>
+              <Text style={styles.regionActiveBadge}>REGION 12 • SOCCSKSARGEN</Text>
             </View>
+
+            {/* Quick Hub Shortcuts for Region 12 */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.regionScroll}
+              contentContainerStyle={styles.hubScroll}
             >
-              {PHILIPPINE_REGIONS.map((reg) => {
-                const isSelected = selectedRegion.id === reg.id;
-                return (
-                  <TouchableOpacity
-                    key={reg.id}
-                    style={[styles.regionChip, isSelected && styles.regionChipActive]}
-                    onPress={() => setSelectedRegion(reg)}
-                  >
-                    <Text
-                      style={[styles.regionChipText, isSelected && styles.regionChipTextActive]}
-                    >
-                      {reg.shortName}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
+              {REGION_12.keyHubs.map((hub) => (
+                <TouchableOpacity
+                  key={hub}
+                  style={styles.hubChip}
+                  onPress={() => setSearch(hub)}
+                >
+                  <Text style={styles.hubChipText}>📍 {hub}</Text>
+                </TouchableOpacity>
+              ))}
             </ScrollView>
-
-            {/* Quick Hub Shortcuts for Selected Region */}
-            {selectedRegion.keyHubs && selectedRegion.keyHubs.length > 0 && (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.hubScroll}
-              >
-                {selectedRegion.keyHubs.map((hub) => (
-                  <TouchableOpacity
-                    key={hub}
-                    style={styles.hubChip}
-                    onPress={() => setSearch(hub)}
-                  >
-                    <Text style={styles.hubChipText}>📍 {hub}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            )}
           </View>
 
           <Input
-            placeholder={`Search ${selectedRegion.shortName} (landmarks, terminals, crossings)...`}
+            placeholder="Search Region 12 (Makilala, Kidapawan, terminals, landmarks)..."
             value={search}
             onChangeText={setSearch}
             leftIcon={<Text style={styles.searchIcon}>🔍</Text>}
-            helperText={searching ? `Searching live locations in ${selectedRegion.name}...` : undefined}
+            helperText={searching ? 'Searching live locations in Region 12 (SOCCSKSARGEN)...' : undefined}
           />
 
           <Text style={styles.sectionHeader}>
-            {search.trim().length >= 2 ? `Search Results in ${selectedRegion.shortName}` : `Type to search within ${selectedRegion.shortName}`}
+            {search.trim().length >= 2 ? 'Search Results in Region 12' : 'Type to search within Region 12 (SOCCSKSARGEN)'}
           </Text>
 
           <FlatList

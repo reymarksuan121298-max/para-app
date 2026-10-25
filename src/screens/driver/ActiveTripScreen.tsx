@@ -18,7 +18,7 @@ import { MapViewContainer } from '../../components/map/MapViewContainer';
 import { RideStatusCard } from '../../components/ride/RideStatusCard';
 import { LoadingScreen } from '../../components/common/LoadingScreen';
 import { useRealtimeRide } from '../../hooks/useRealtimeRide';
-import { completeTrip, updateRideStatus } from '../../api/rides';
+import { completeTrip, updateRideStatus, cancelRide } from '../../api/rides';
 import { useAuthStore } from '../../store/authStore';
 import { useDriverStore } from '../../store/driverStore';
 import { formatCurrency } from '../../utils/fareCalculator';
@@ -35,6 +35,7 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [updating, setUpdating] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   // High-frequency 1000ms GPS location broadcast during active incoming & ongoing trip
   useEffect(() => {
@@ -110,7 +111,7 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
         Alert.alert('Phone Call', `Unable to open dialer for ${passengerPhone}`);
       });
     } else {
-      Alert.alert('Contact Passenger', 'Passenger phone number is not available.');
+      Alert.alert('Contact Passenger', 'Passenger mobile phone number is not available.');
     }
   };
 
@@ -120,7 +121,49 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
         Alert.alert('SMS', `Unable to open SMS app for ${passengerPhone}`);
       });
     } else {
-      Alert.alert('Contact Passenger', 'Passenger phone number is not available.');
+      Alert.alert('Contact Passenger', 'Passenger mobile phone number is not available.');
+    }
+  };
+
+  const handleDriverCancelRide = () => {
+    Alert.alert(
+      'Cancel Active Trip',
+      'Select a reason to cancel this trip request:',
+      [
+        { text: 'Keep Trip', style: 'cancel' },
+        {
+          text: 'Passenger No-Show',
+          style: 'destructive',
+          onPress: () => executeDriverCancel('Passenger did not show up at pickup point'),
+        },
+        {
+          text: 'Tricycle Issue / Flat Tire',
+          style: 'destructive',
+          onPress: () => executeDriverCancel('Tricycle breakdown / flat tire'),
+        },
+        {
+          text: 'Other Reason',
+          style: 'destructive',
+          onPress: () => executeDriverCancel('Cancelled by driver'),
+        },
+      ]
+    );
+  };
+
+  const executeDriverCancel = async (reason: string) => {
+    try {
+      setCancelling(true);
+      await cancelRide(ride.ride_id, reason, 'driver');
+      Alert.alert('Trip Cancelled', 'The trip was cancelled and your status is restored to Online.', [
+        {
+          text: 'OK',
+          onPress: () => navigation.navigate('DriverDashboard'),
+        },
+      ]);
+    } catch (err) {
+      Alert.alert('Error', getErrorMessage(err, 'Failed to cancel trip'));
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -131,19 +174,59 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
       setUpdating(true);
 
       if (ride.status === 'accepted') {
+        // Driver marks that they are now traveling to the pickup location
         await updateRideStatus(ride.ride_id, 'en_route_to_pickup');
       } else if (ride.status === 'en_route_to_pickup') {
-        await updateRideStatus(ride.ride_id, 'in_progress');
-      } else if (ride.status === 'in_progress') {
-        // Complete trip and record cash payment
-        await completeTrip(ride.ride_id, driver.driver_id);
+        // Driver confirms passenger has boarded and starts the trip
         Alert.alert(
-          'Trip Completed! 🎉',
-          `Collected cash fare of ${formatCurrency(Number(ride.fare))} from passenger.`,
+          'Start Trip with Passenger',
+          'Has the passenger boarded your tricycle? Tap OK to start the trip to the destination.',
           [
+            { text: 'Not Yet', style: 'cancel' },
             {
-              text: 'OK',
-              onPress: () => navigation.navigate('DriverDashboard'),
+              text: 'Start Trip 🛺',
+              onPress: async () => {
+                try {
+                  setUpdating(true);
+                  await updateRideStatus(ride.ride_id, 'in_progress');
+                } catch (err) {
+                  Alert.alert('Error', getErrorMessage(err, 'Failed to start trip'));
+                } finally {
+                  setUpdating(false);
+                }
+              },
+            },
+          ]
+        );
+      } else if (ride.status === 'in_progress') {
+        // Driver completes the trip and collects cash fare
+        Alert.alert(
+          'Complete Trip & Collect Fare',
+          `Confirm collection of ${formatCurrency(Number(ride.fare))} cash fare from passenger?`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: `Collect ${formatCurrency(Number(ride.fare))}`,
+              onPress: async () => {
+                try {
+                  setUpdating(true);
+                  await completeTrip(ride.ride_id, driver.driver_id);
+                  Alert.alert(
+                    'Trip Completed! 🎉',
+                    `Collected cash fare of ${formatCurrency(Number(ride.fare))} from passenger.`,
+                    [
+                      {
+                        text: 'OK',
+                        onPress: () => navigation.navigate('DriverDashboard'),
+                      },
+                    ]
+                  );
+                } catch (err) {
+                  Alert.alert('Error', getErrorMessage(err, 'Failed to complete trip'));
+                } finally {
+                  setUpdating(false);
+                }
+              },
             },
           ]
         );
@@ -159,12 +242,12 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
     switch (ride.status) {
       case 'accepted':
         return {
-          title: 'Arrived at Pickup Location',
+          title: 'Head to Pickup Location 🧭',
           variant: 'primary' as const,
         };
       case 'en_route_to_pickup':
         return {
-          title: 'Start Trip with Passenger',
+          title: 'Start Trip with Passenger 🛺',
           variant: 'primary' as const,
         };
       case 'in_progress':
@@ -197,6 +280,17 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
 
         {/* Bottom Control Drawer */}
         <View style={[styles.bottomDrawer, { backgroundColor: colors.surface }]}>
+          {/* Real-time Trip Earning Banner */}
+          <View style={styles.earningsHeroBanner}>
+            <View>
+              <Text style={styles.earningsHeroLabel}>TRIP FARE / EARNING</Text>
+              <Text style={styles.earningsHeroValue}>{formatCurrency(Number(ride.fare))}</Text>
+            </View>
+            <View style={styles.passengersPill}>
+              <Text style={styles.passengersPillText}>👥 {ride.passenger_count} Passenger(s)</Text>
+            </View>
+          </View>
+
           {/* Passenger Contact Card */}
           <View style={[styles.passengerContactCard, { borderColor: colors.border }]}>
             <View style={styles.passengerAvatar}>
@@ -204,8 +298,8 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
             </View>
             <View style={styles.passengerInfo}>
               <Text style={[styles.passengerNameText, { color: colors.textPrimary }]}>{passengerName}</Text>
-              <Text style={[styles.passengerPhoneText, { color: colors.textSecondary }]}>
-                {passengerPhone || 'No phone number'}
+              <Text style={[styles.passengerPhoneText, { color: passengerPhone ? colors.textSecondary : colors.danger }]}>
+                {passengerPhone || 'No phone number provided'}
               </Text>
             </View>
             <View style={styles.contactActions}>
@@ -231,14 +325,24 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
           <RideStatusCard ride={ride} showDriverDetails={false} />
 
           {ride.status !== 'completed' && ride.status !== 'cancelled' && (
-            <Button
-              title={actionConfig.title}
-              onPress={handleNextStatus}
-              loading={updating}
-              size="lg"
-              variant={actionConfig.variant}
-              style={styles.actionBtn}
-            />
+            <View style={styles.actionsContainer}>
+              <Button
+                title={actionConfig.title}
+                onPress={handleNextStatus}
+                loading={updating}
+                size="lg"
+                variant={actionConfig.variant}
+                style={styles.actionBtn}
+              />
+              <TouchableOpacity
+                style={styles.driverCancelBtn}
+                onPress={handleDriverCancelRide}
+                disabled={cancelling || updating}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.driverCancelText}>✕ Cancel Trip</Text>
+              </TouchableOpacity>
+            </View>
           )}
         </View>
       </View>
@@ -267,6 +371,42 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     shadowOpacity: 0.15,
     shadowRadius: 12,
     elevation: 8,
+  },
+  earningsHeroBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#0F172A',
+    borderRadius: borderRadius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+    marginBottom: spacing.xs,
+    borderWidth: 1,
+    borderColor: '#38BDF8',
+  },
+  earningsHeroLabel: {
+    ...typography.captionBold,
+    color: '#94A3B8',
+    fontSize: 9,
+    letterSpacing: 0.8,
+  },
+  earningsHeroValue: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#38BDF8',
+  },
+  passengersPill: {
+    backgroundColor: '#1E293B',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: borderRadius.full,
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  passengersPillText: {
+    ...typography.captionBold,
+    color: '#F8FAFC',
+    fontSize: 11,
   },
   passengerContactCard: {
     flexDirection: 'row',
@@ -328,8 +468,20 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 11,
   },
-  actionBtn: {
+  actionsContainer: {
     marginTop: spacing.xs,
+  },
+  actionBtn: {
+    marginBottom: 4,
+  },
+  driverCancelBtn: {
+    paddingVertical: 6,
+    alignItems: 'center',
+  },
+  driverCancelText: {
+    ...typography.captionBold,
+    color: colors.danger,
+    fontSize: 12,
   },
   emptyContainer: {
     flex: 1,
