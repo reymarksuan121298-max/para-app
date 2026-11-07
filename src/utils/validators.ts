@@ -49,8 +49,29 @@ export const phMobileNumberSchema = z
     'Please enter a valid 11-digit Philippine mobile number (e.g. 09171234567)'
   );
 
+export const firstNameSchema = z
+  .string()
+  .trim()
+  .min(2, 'First name must be at least 2 characters')
+  .max(50, 'First name cannot exceed 50 characters');
+
+export const middleNameSchema = z
+  .string()
+  .trim()
+  .max(50, 'Middle name cannot exceed 50 characters')
+  .optional()
+  .or(z.literal(''));
+
+export const lastNameSchema = z
+  .string()
+  .trim()
+  .min(2, 'Last name must be at least 2 characters')
+  .max(50, 'Last name cannot exceed 50 characters');
+
 export const passengerProfileEditSchema = z.object({
-  name: z.string().trim().min(2, 'Name must be at least 2 characters'),
+  first_name: firstNameSchema,
+  middle_name: middleNameSchema,
+  last_name: lastNameSchema,
   phone: phMobileNumberSchema,
 });
 
@@ -63,7 +84,9 @@ export const loginSchema = z.object({
 });
 
 export const registerPassengerSchema = z.object({
-  name: z.string().min(2, 'Name must be at least 2 characters'),
+  first_name: firstNameSchema,
+  middle_name: middleNameSchema,
+  last_name: lastNameSchema,
   email: z
     .string()
     .min(1, 'Email is required')
@@ -73,7 +96,9 @@ export const registerPassengerSchema = z.object({
 });
 
 export const registerDriverSchema = z.object({
-  name: z.string().min(2, 'Name must be at least 2 characters'),
+  first_name: firstNameSchema,
+  middle_name: middleNameSchema,
+  last_name: lastNameSchema,
   email: z
     .string()
     .min(1, 'Email is required')
@@ -209,7 +234,9 @@ export const registerResolver = (role: 'passenger' | 'driver'): Resolver<Registe
 };
 
 export const adminCreateUserSchema = z.object({
-  name: z.string().min(2, 'Name must be at least 2 characters'),
+  first_name: firstNameSchema,
+  middle_name: middleNameSchema,
+  last_name: lastNameSchema,
   email: z
     .string()
     .min(1, 'Email is required')

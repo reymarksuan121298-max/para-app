@@ -24,6 +24,7 @@ import { registerResolver, RegisterFormData } from '../../utils/validators';
 import { OtpVerificationModal } from '../../components/common/OtpVerificationModal';
 import { sendOtpEmail } from '../../api/emailService';
 import { generateOtp } from '../../utils/otp';
+import { formatFullName } from '../../utils/formatters';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Register'>;
 
@@ -43,7 +44,9 @@ export const RegisterScreen: React.FC<Props> = ({ route, navigation }) => {
   const { control, handleSubmit, setValue } = useForm<RegisterFormData>({
     resolver: registerResolver(role),
     defaultValues: {
-      name: '',
+      first_name: '',
+      middle_name: '',
+      last_name: '',
       email: '',
       phone: '',
       password: '',
@@ -77,10 +80,11 @@ export const RegisterScreen: React.FC<Props> = ({ route, navigation }) => {
         return;
       }
 
+      const fullName = formatFullName(values.first_name, values.middle_name, values.last_name);
       const otp = generateOtp();
       const sendResult = await sendOtpEmail({
         toEmail: values.email.trim(),
-        toName: values.name.trim(),
+        toName: fullName,
         otpCode: otp,
         role,
       });
@@ -106,7 +110,9 @@ export const RegisterScreen: React.FC<Props> = ({ route, navigation }) => {
 
     if (role === 'passenger') {
       const { user, passenger } = await signUpPassenger({
-        name: pendingValues.name.trim(),
+        first_name: pendingValues.first_name.trim(),
+        middle_name: (pendingValues.middle_name ?? '').trim(),
+        last_name: pendingValues.last_name.trim(),
         email: pendingValues.email.trim(),
         phone: pendingValues.phone.trim(),
         password: pendingValues.password,
@@ -114,7 +120,9 @@ export const RegisterScreen: React.FC<Props> = ({ route, navigation }) => {
       setAuthenticatedSession(user, { passenger });
     } else {
       const { user, driver } = await signUpDriver({
-        name: pendingValues.name.trim(),
+        first_name: pendingValues.first_name.trim(),
+        middle_name: (pendingValues.middle_name ?? '').trim(),
+        last_name: pendingValues.last_name.trim(),
         email: pendingValues.email.trim(),
         phone: pendingValues.phone.trim(),
         password: pendingValues.password,
@@ -133,10 +141,11 @@ export const RegisterScreen: React.FC<Props> = ({ route, navigation }) => {
   const handleResendOtp = async (): Promise<string | null> => {
     if (!pendingValues) return null;
 
+    const fullName = formatFullName(pendingValues.first_name, pendingValues.middle_name, pendingValues.last_name);
     const newOtp = generateOtp();
     const sendResult = await sendOtpEmail({
       toEmail: pendingValues.email.trim(),
-      toName: pendingValues.name.trim(),
+      toName: fullName,
       otpCode: newOtp,
       role,
     });
@@ -196,9 +205,24 @@ export const RegisterScreen: React.FC<Props> = ({ route, navigation }) => {
           <Text style={styles.sectionTitle}>Personal Details</Text>
           <FormInput
             control={control}
-            name="name"
-            label="Full Name"
-            placeholder="e.g. Maria Santos"
+            name="first_name"
+            label="First Name"
+            placeholder="e.g. Maria"
+            autoCapitalize="words"
+          />
+          <FormInput
+            control={control}
+            name="middle_name"
+            label="Middle Name (Optional)"
+            placeholder="e.g. Santos (optional)"
+            autoCapitalize="words"
+          />
+          <FormInput
+            control={control}
+            name="last_name"
+            label="Last Name"
+            placeholder="e.g. Dela Cruz"
+            autoCapitalize="words"
           />
           <FormInput
             control={control}

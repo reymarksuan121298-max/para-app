@@ -1,18 +1,23 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabaseClient';
 import { DriverProfile, PassengerProfile, UserProfile, UserRole } from '../types';
+import { formatFullName } from '../utils/formatters';
 
 const SESSION_KEY = '@para_auth_user_id';
 
 export interface SignUpPassengerData {
-  name: string;
+  first_name: string;
+  middle_name?: string;
+  last_name: string;
   email: string;
   phone: string;
   password?: string;
 }
 
 export interface SignUpDriverData {
-  name: string;
+  first_name: string;
+  middle_name?: string;
+  last_name: string;
   email: string;
   phone: string;
   password?: string;
@@ -156,7 +161,14 @@ export async function signInWithEmail(email: string, password?: string): Promise
 async function createAuthAccount(
   email: string,
   password: string | undefined,
-  metadata: { name: string; phone: string; role: 'passenger' | 'driver' },
+  metadata: {
+    first_name: string;
+    middle_name?: string;
+    last_name: string;
+    name: string;
+    phone: string;
+    role: 'passenger' | 'driver';
+  },
 ): Promise<string> {
   let userId = '';
   let failureMessage = '';
@@ -215,13 +227,20 @@ async function createAuthAccount(
 }
 
 export async function signUpPassenger(payload: SignUpPassengerData): Promise<{ user: UserProfile; passenger: PassengerProfile }> {
-  const { name, email, phone, password } = payload;
+  const { first_name, middle_name, last_name, email, phone, password } = payload;
   const normalizedEmail = email.trim().toLowerCase();
+  const trimmedFirstName = first_name.trim();
+  const trimmedMiddleName = middle_name?.trim() || undefined;
+  const trimmedLastName = last_name.trim();
+  const fullName = formatFullName(trimmedFirstName, trimmedMiddleName, trimmedLastName);
 
   // The account must exist in Supabase Auth so it can sign in after the
   // EmailJS verification step.
   const userId = await createAuthAccount(normalizedEmail, password, {
-    name: name.trim(),
+    first_name: trimmedFirstName,
+    middle_name: trimmedMiddleName,
+    last_name: trimmedLastName,
+    name: fullName,
     phone: phone.trim(),
     role: 'passenger',
   });
@@ -231,7 +250,10 @@ export async function signUpPassenger(payload: SignUpPassengerData): Promise<{ u
     .from('users')
     .upsert({
       user_id: userId,
-      name: name.trim(),
+      first_name: trimmedFirstName,
+      middle_name: trimmedMiddleName || null,
+      last_name: trimmedLastName,
+      name: fullName,
       email: normalizedEmail,
       phone: phone.trim(),
       role: 'passenger',
@@ -274,13 +296,20 @@ export async function signUpPassenger(payload: SignUpPassengerData): Promise<{ u
 }
 
 export async function signUpDriver(payload: SignUpDriverData): Promise<{ user: UserProfile; driver: DriverProfile }> {
-  const { name, email, phone, password, license_number, vehicle_number, seat_capacity } = payload;
+  const { first_name, middle_name, last_name, email, phone, password, license_number, vehicle_number, seat_capacity } = payload;
   const normalizedEmail = email.trim().toLowerCase();
+  const trimmedFirstName = first_name.trim();
+  const trimmedMiddleName = middle_name?.trim() || undefined;
+  const trimmedLastName = last_name.trim();
+  const fullName = formatFullName(trimmedFirstName, trimmedMiddleName, trimmedLastName);
 
   // The account must exist in Supabase Auth so it can sign in after the
   // EmailJS verification step.
   const userId = await createAuthAccount(normalizedEmail, password, {
-    name: name.trim(),
+    first_name: trimmedFirstName,
+    middle_name: trimmedMiddleName,
+    last_name: trimmedLastName,
+    name: fullName,
     phone: phone.trim(),
     role: 'driver',
   });
@@ -290,7 +319,10 @@ export async function signUpDriver(payload: SignUpDriverData): Promise<{ user: U
     .from('users')
     .upsert({
       user_id: userId,
-      name: name.trim(),
+      first_name: trimmedFirstName,
+      middle_name: trimmedMiddleName || null,
+      last_name: trimmedLastName,
+      name: fullName,
       email: normalizedEmail,
       phone: phone.trim(),
       role: 'driver',

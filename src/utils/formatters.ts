@@ -30,3 +30,20 @@ export function formatSecondsToMinutes(seconds: number): string {
   const secs = seconds % 60;
   return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
 }
+
+/**
+ * Combines first, middle, and last names into a clean, single-spaced string.
+ * Omits middle name cleanly if not present.
+ */
+export function formatFullName(
+  firstName?: string | null,
+  middleName?: string | null,
+  lastName?: string | null,
+  fallback = 'User'
+): string {
+  const parts = [firstName?.trim(), middleName?.trim(), lastName?.trim()].filter(
+    (part): part is string => Boolean(part && part.length > 0)
+  );
+  return parts.length > 0 ? parts.join(' ') : fallback;
+}
+

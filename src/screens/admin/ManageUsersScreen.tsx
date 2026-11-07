@@ -23,7 +23,7 @@ import { Button } from '../../components/common/Button';
 import { ErrorBanner } from '../../components/common/ErrorBanner';
 import { getAllUsers, updateUserStatus, adminCreateUser, updateUserRole } from '../../api/admin';
 import { UserProfile, UserRole } from '../../types';
-import { formatDate } from '../../utils/formatters';
+import { formatDate, formatFullName } from '../../utils/formatters';
 import { getErrorMessage } from '../../utils/errors';
 import { SidebarDrawer } from '../../components/common/SidebarDrawer';
 import { useTheme } from '../../hooks/useTheme';
@@ -56,7 +56,9 @@ export const ManageUsersScreen: React.FC = () => {
   } = useForm<AdminCreateUserFormData>({
     resolver: zodResolver(adminCreateUserSchema),
     defaultValues: {
-      name: '',
+      first_name: '',
+      middle_name: '',
+      last_name: '',
       email: '',
       phone: '',
       role: 'passenger',
@@ -88,7 +90,9 @@ export const ManageUsersScreen: React.FC = () => {
 
   const handleOpenAddModal = () => {
     reset({
-      name: '',
+      first_name: '',
+      middle_name: '',
+      last_name: '',
       email: '',
       phone: '',
       role: 'passenger',
@@ -106,8 +110,13 @@ export const ManageUsersScreen: React.FC = () => {
       setSubmitting(true);
       setSubmitError(null);
 
+      const fullName = formatFullName(values.first_name, values.middle_name, values.last_name);
+
       await adminCreateUser({
-        name: values.name.trim(),
+        first_name: values.first_name.trim(),
+        middle_name: (values.middle_name ?? '').trim(),
+        last_name: values.last_name.trim(),
+        name: fullName,
         email: values.email.trim(),
         phone: values.phone.trim(),
         role: values.role,
@@ -120,7 +129,7 @@ export const ManageUsersScreen: React.FC = () => {
       setShowAddModal(false);
       Alert.alert(
         'User Created',
-        `Account for ${values.name} (${values.role.toUpperCase()}) was successfully created. They can now sign in with the email and password you set.`
+        `Account for ${fullName} (${values.role.toUpperCase()}) was successfully created. They can now sign in with the email and password you set.`
       );
       await fetchUsers();
     } catch (err) {
@@ -386,9 +395,26 @@ export const ManageUsersScreen: React.FC = () => {
 
               <FormInput
                 control={control}
-                name="name"
-                label="Full Name"
-                placeholder="e.g. Maria Santos"
+                name="first_name"
+                label="First Name"
+                placeholder="e.g. Maria"
+                autoCapitalize="words"
+              />
+
+              <FormInput
+                control={control}
+                name="middle_name"
+                label="Middle Name (Optional)"
+                placeholder="e.g. Santos (optional)"
+                autoCapitalize="words"
+              />
+
+              <FormInput
+                control={control}
+                name="last_name"
+                label="Last Name"
+                placeholder="e.g. Dela Cruz"
+                autoCapitalize="words"
               />
 
               <FormInput

@@ -22,6 +22,7 @@ import {
   PassengerProfileEditFormData,
   zodResolver,
 } from '../../utils/validators';
+import { formatFullName } from '../../utils/formatters';
 
 import { SidebarDrawer } from '../../components/common/SidebarDrawer';
 import { useTheme } from '../../hooks/useTheme';
@@ -49,15 +50,24 @@ export const PassengerProfileScreen: React.FC = () => {
   const { control, handleSubmit, reset } = useForm<PassengerProfileEditFormData>({
     resolver: zodResolver(passengerProfileEditSchema),
     defaultValues: {
-      name: '',
+      first_name: '',
+      middle_name: '',
+      last_name: '',
       phone: '',
     },
     mode: 'onBlur',
   });
 
   const handleOpenEdit = () => {
+    const existingName = user?.name?.trim() || '';
+    const spaceIndex = existingName.indexOf(' ');
+    const fallbackFirst = spaceIndex > 0 ? existingName.substring(0, spaceIndex) : existingName;
+    const fallbackLast = spaceIndex > 0 ? existingName.substring(spaceIndex + 1) : '';
+
     reset({
-      name: user?.name || '',
+      first_name: user?.first_name || fallbackFirst,
+      middle_name: user?.middle_name || '',
+      last_name: user?.last_name || fallbackLast,
       phone: user?.phone || '',
     });
     setEditModalVisible(true);
@@ -68,10 +78,14 @@ export const PassengerProfileScreen: React.FC = () => {
 
     try {
       setSavingProfile(true);
+      const fullName = formatFullName(values.first_name, values.middle_name, values.last_name);
       const { error } = await supabase
         .from('users')
         .update({
-          name: values.name.trim(),
+          first_name: values.first_name.trim(),
+          middle_name: values.middle_name?.trim() || null,
+          last_name: values.last_name.trim(),
+          name: fullName,
           phone: values.phone.trim(),
           updated_at: new Date().toISOString(),
         })
@@ -300,9 +314,26 @@ export const PassengerProfileScreen: React.FC = () => {
 
             <FormInput
               control={control}
-              name="name"
-              label="Full Name"
-              placeholder="e.g. Maria Santos"
+              name="first_name"
+              label="First Name"
+              placeholder="e.g. Maria"
+              autoCapitalize="words"
+            />
+
+            <FormInput
+              control={control}
+              name="middle_name"
+              label="Middle Name (Optional)"
+              placeholder="e.g. Santos (optional)"
+              autoCapitalize="words"
+            />
+
+            <FormInput
+              control={control}
+              name="last_name"
+              label="Last Name"
+              placeholder="e.g. Dela Cruz"
+              autoCapitalize="words"
             />
 
             <FormInput

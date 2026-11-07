@@ -1,8 +1,12 @@
 import { supabase } from './supabaseClient';
 import { FareSettings, LocationItem, Ride, UserProfile } from '../types';
+import { formatFullName } from '../utils/formatters';
 
 export interface CreateUserPayload {
-  name: string;
+  first_name?: string;
+  middle_name?: string;
+  last_name?: string;
+  name?: string;
   email: string;
   phone: string;
   role: 'passenger' | 'driver' | 'admin';
@@ -14,6 +18,12 @@ export interface CreateUserPayload {
 
 export async function adminCreateUser(payload: CreateUserPayload): Promise<UserProfile> {
   const normalizedEmail = payload.email.trim().toLowerCase();
+  const firstName = payload.first_name?.trim() || (payload.name ? payload.name.trim().split(' ')[0] : '');
+  const middleName = payload.middle_name?.trim() || undefined;
+  const lastName =
+    payload.last_name?.trim() ||
+    (payload.name ? payload.name.trim().substring(firstName.length).trim() : '');
+  const fullName = formatFullName(firstName, middleName, lastName, payload.name?.trim() || 'User');
 
   // Check if email already exists
   const { data: existing } = await supabase
@@ -42,7 +52,10 @@ export async function adminCreateUser(payload: CreateUserPayload): Promise<UserP
     password: payload.password,
     options: {
       data: {
-        name: payload.name.trim(),
+        first_name: firstName,
+        middle_name: middleName,
+        last_name: lastName,
+        name: fullName,
         phone: payload.phone.trim(),
         role: payload.role,
       },
@@ -76,7 +89,10 @@ export async function adminCreateUser(payload: CreateUserPayload): Promise<UserP
     .upsert(
       {
         user_id: userId,
-        name: payload.name.trim(),
+        first_name: firstName || null,
+        middle_name: middleName || null,
+        last_name: lastName || null,
+        name: fullName,
         email: normalizedEmail,
         phone: payload.phone.trim(),
         role: payload.role,

@@ -88,7 +88,7 @@ export const HomeScreen: React.FC<any> = ({ navigation }) => {
                 style={[styles.greeting, { color: colors.textPrimary }]}
                 numberOfLines={1}
               >
-                Hello, {user?.name?.split(' ')[0] || 'Passenger'} 👋
+                Hello, {user?.first_name || user?.name?.split(' ')[0] || 'Passenger'} 👋
               </Text>
               <Text
                 style={[styles.subtext, { color: colors.textSecondary }]}
