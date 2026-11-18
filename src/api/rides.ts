@@ -1,5 +1,5 @@
 import { supabase } from './supabaseClient';
-import { FareEstimateResult, Ride, RideStatus } from '../types';
+import { FareEstimateResult, Ride, RideStatus, VehicleType } from '../types';
 
 export interface CreateRideParams {
   passenger_id: string;
@@ -10,6 +10,7 @@ export interface CreateRideParams {
   dropoff_lng: number;
   dropoff_address: string;
   passenger_count: number;
+  requested_vehicle_type?: VehicleType;
   pickup_location_id?: string;
   dropoff_location_id?: string;
 }
@@ -76,6 +77,11 @@ export async function requestRide(params: CreateRideParams): Promise<Ride> {
     dropoffLocId = pickupLocId;
   }
 
+  const effectiveVehicleType: VehicleType =
+    params.passenger_count > 5
+      ? 'standard_tricycle'
+      : params.requested_vehicle_type || 'turtle_cab';
+
   // 3. Try creating ride request via atomic RPC function
   try {
     const { data: rpcResult, error: rpcError } = await supabase.rpc('create_ride_request', {
@@ -89,6 +95,7 @@ export async function requestRide(params: CreateRideParams): Promise<Ride> {
       p_passenger_count: params.passenger_count,
       p_pickup_location_id: pickupLocId,
       p_dropoff_location_id: dropoffLocId,
+      p_requested_vehicle_type: effectiveVehicleType,
     });
 
     if (!rpcError && rpcResult?.ride_id) {
@@ -110,6 +117,7 @@ export async function requestRide(params: CreateRideParams): Promise<Ride> {
       dropoff_lat: params.dropoff_lat,
       dropoff_lng: params.dropoff_lng,
       passenger_count: params.passenger_count,
+      requested_vehicle_type: effectiveVehicleType,
       estimated_distance_km: fareData.distance_km,
       fare: fareData.total_fare,
       status: 'pending',
@@ -263,6 +271,10 @@ export async function cancelRide(
   reason: string,
   cancelledBy: 'passenger' | 'driver' | 'system'
 ) {
+  if (cancelledBy === 'passenger') {
+    throw new Error('Passengers cannot cancel a booking once placed.');
+  }
+
   // 1. Try atomic RPC function (which automatically resets driver status to online)
   try {
     const { data, error } = await supabase.rpc('cancel_ride_atomic', {
@@ -273,7 +285,14 @@ export async function cancelRide(
     if (!error && data?.success) {
       return await getRideDetails(rideId);
     }
-  } catch {}
+    if (!error && data && data.success === false && data.error) {
+      throw new Error(data.error);
+    }
+  } catch (rpcErr) {
+    if (rpcErr instanceof Error && rpcErr.message.includes('cannot cancel')) {
+      throw rpcErr;
+    }
+  }
 
   // 2. Direct fallback: identify assigned driver
   let assignedDriverId: string | null = null;

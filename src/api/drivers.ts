@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient';
-import { DriverProfile, DriverStatus, NearbyDriver } from '../types';
+import { DriverProfile, DriverStatus, NearbyDriver, VehicleType } from '../types';
+import { DISPATCH_RADIUS_KM } from '../utils/constants';
 
 export async function updateDriverAvailability(driverId: string, status: DriverStatus): Promise<Partial<DriverProfile>> {
   // 1. Try atomic security-definer RPC if available
@@ -68,13 +69,15 @@ export async function getNearbyDrivers(
   pickupLat: number,
   pickupLng: number,
   passengerCount: number = 1,
-  radiusKm: number = 3.5
+  radiusKm: number = DISPATCH_RADIUS_KM,
+  vehicleType?: VehicleType
 ): Promise<NearbyDriver[]> {
   const { data, error } = await supabase.rpc('get_nearby_drivers', {
     p_pickup_lat: pickupLat,
     p_pickup_lng: pickupLng,
     p_passenger_count: passengerCount,
     p_radius_km: radiusKm,
+    p_vehicle_type: vehicleType || null,
   });
 
   if (error) throw error;

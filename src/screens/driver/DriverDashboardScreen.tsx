@@ -30,7 +30,12 @@ import { useDriverLocation } from '../../hooks/useDriverLocation';
 import { acceptRide, subscribeToPendingRides, getPendingRides } from '../../api/rides';
 import { getDriverEarningsSummary } from '../../api/drivers';
 import { supabase } from '../../api/supabaseClient';
-import { calculateDistanceKm } from '../../utils/distance';
+import { DISPATCH_RADIUS_KM } from '../../utils/constants';
+import {
+  getVehicleTypeDisplay,
+  isDriverEligibleForBooking,
+  resolveDriverVehicleType,
+} from '../../utils/vehicleSelection';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<DriverTabParamList, 'DriverDashboard'>,
@@ -193,26 +198,25 @@ export const DriverDashboardScreen: React.FC<any> = ({ navigation }) => {
       // 1. Check if driver has already declined this ride
       if (declinedRideIds.includes(ride.ride_id)) return;
 
-      // 2. Check if driver's tricycle capacity is sufficient
-      if (driver.seat_capacity && ride.passenger_count && driver.seat_capacity < ride.passenger_count) return;
+      // 2. Enforce 300m radius, vehicle kind (Turtle Cab vs Standard Tricycle), and seat capacity
+      const driverLat = currentLat ?? (driver.current_lat ? Number(driver.current_lat) : null);
+      const driverLng = currentLng ?? (driver.current_lng ? Number(driver.current_lng) : null);
+      const matchRadius = Number(fareSettings?.match_radius_km) || DISPATCH_RADIUS_KM;
 
-      // 3. Nearby Location Filtering: Check distance between driver and passenger pickup
-      const driverLat = currentLat || (driver.current_lat ? Number(driver.current_lat) : null);
-      const driverLng = currentLng || (driver.current_lng ? Number(driver.current_lng) : null);
+      const eligibility = isDriverEligibleForBooking({
+        driverLat,
+        driverLng,
+        driverSeatCapacity: driver.seat_capacity || 6,
+        driverVehicleType: driver.vehicle_type,
+        pickupLat: Number(ride.pickup_lat),
+        pickupLng: Number(ride.pickup_lng),
+        passengerCount: ride.passenger_count || 1,
+        requestedVehicleType: ride.requested_vehicle_type,
+        radiusKm: matchRadius,
+      });
 
-      if (driverLat && driverLng && ride.pickup_lat && ride.pickup_lng) {
-        const distKm = calculateDistanceKm(
-          driverLat,
-          driverLng,
-          Number(ride.pickup_lat),
-          Number(ride.pickup_lng)
-        );
-
-        // Regional proximity restriction: match within driver's local service radius
-        const matchRadius = Number(fareSettings?.match_radius_km) || 5.0;
-        if (distKm > matchRadius) {
-          return; // Skip passenger booking outside driver's service region
-        }
+      if (!eligibility.eligible) {
+        return; // Skip booking outside 300m radius, wrong vehicle kind, or over capacity
       }
 
       // Display incoming ride alert
@@ -435,14 +439,18 @@ export const DriverDashboardScreen: React.FC<any> = ({ navigation }) => {
         {/* Live Map View showing current driver presence */}
         <View style={styles.mapHeaderRow}>
           <View style={styles.mapHeaderLeft}>
-            <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>Live Area Coverage</Text>
+            <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
+              Live Area Coverage • {Math.round((Number(fareSettings?.match_radius_km) || DISPATCH_RADIUS_KM) * 1000)}m Radius
+            </Text>
             {customAreaName ? (
               <Text style={[styles.customAreaSub, { color: colors.primaryDark }]} numberOfLines={1}>
-                📍 {customAreaName}
+                📍 {customAreaName} • {getVehicleTypeDisplay(resolveDriverVehicleType(driver?.vehicle_type, driver?.seat_capacity)).fullText}
               </Text>
             ) : (
               <Text style={[styles.mapStatusBadge, { color: isOnline ? colors.success : colors.textMuted }]}>
-                {isOnline ? '🟢 GPS BROADCASTING' : '⚪ OFFLINE'}
+                {isOnline
+                  ? `🟢 ONLINE • ${getVehicleTypeDisplay(resolveDriverVehicleType(driver?.vehicle_type, driver?.seat_capacity)).fullText}`
+                  : '⚪ OFFLINE'}
               </Text>
             )}
           </View>

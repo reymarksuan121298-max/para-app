@@ -6,7 +6,6 @@ import {
   SafeAreaView,
   TouchableOpacity,
   Alert,
-  Linking,
 } from 'react-native';
 import Geolocation from '@react-native-community/geolocation';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -17,18 +16,26 @@ import { Button } from '../../components/common/Button';
 import { MapViewContainer } from '../../components/map/MapViewContainer';
 import { RideStatusCard } from '../../components/ride/RideStatusCard';
 import { LoadingScreen } from '../../components/common/LoadingScreen';
+import { RideChatModal } from '../../components/chat/RideChatModal';
 import { useRealtimeRide } from '../../hooks/useRealtimeRide';
 import { completeTrip, updateRideStatus, cancelRide } from '../../api/rides';
+import {
+  getRideMessages,
+  sendRideMessage,
+  subscribeToRideMessages,
+} from '../../api/messages';
 import { useAuthStore } from '../../store/authStore';
 import { useDriverStore } from '../../store/driverStore';
 import { formatCurrency } from '../../utils/fareCalculator';
 import { useTheme } from '../../hooks/useTheme';
 import { getErrorMessage } from '../../utils/errors';
+import { openPhoneDialer, openSmsComposer } from '../../utils/sms';
 
 type Props = NativeStackScreenProps<DriverStackParamList, 'ActiveTrip'>;
 
 export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
   const { rideId } = route.params;
+  const user = useAuthStore((s) => s.user);
   const driver = useAuthStore((s) => s.driver);
   const { broadcastLocation } = useDriverStore();
   const { ride, loading } = useRealtimeRide(rideId);
@@ -36,6 +43,35 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [updating, setUpdating] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [showChatModal, setShowChatModal] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  // Track unread incoming messages from passenger while chat modal is closed
+  useEffect(() => {
+    if (!rideId || !user?.user_id) return;
+
+    let mounted = true;
+    getRideMessages(rideId)
+      .then((msgs) => {
+        if (!mounted) return;
+        const unread = msgs.filter(
+          (m) => m.sender_id !== user.user_id && !m.is_read
+        ).length;
+        setUnreadCount(unread);
+      })
+      .catch(() => {});
+
+    const channel = subscribeToRideMessages(rideId, (msg) => {
+      if (msg.sender_id !== user.user_id && !showChatModal) {
+        setUnreadCount((c) => c + 1);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      channel.unsubscribe();
+    };
+  }, [rideId, user?.user_id, showChatModal]);
 
   // High-frequency 1000ms GPS location broadcast during active incoming & ongoing trip
   useEffect(() => {
@@ -106,23 +142,15 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
   const passengerName = ride.passenger?.user?.name || 'Passenger';
 
   const handleCallPassenger = () => {
-    if (passengerPhone) {
-      Linking.openURL(`tel:${passengerPhone}`).catch(() => {
-        Alert.alert('Phone Call', `Unable to open dialer for ${passengerPhone}`);
-      });
-    } else {
-      Alert.alert('Contact Passenger', 'Passenger mobile phone number is not available.');
-    }
+    openPhoneDialer(passengerPhone, 'passenger');
   };
 
   const handleSmsPassenger = () => {
-    if (passengerPhone) {
-      Linking.openURL(`sms:${passengerPhone}?body=Hi! I am your PARA Tricycle driver and I am on my way to your pickup location.`).catch(() => {
-        Alert.alert('SMS', `Unable to open SMS app for ${passengerPhone}`);
-      });
-    } else {
-      Alert.alert('Contact Passenger', 'Passenger mobile phone number is not available.');
-    }
+    openSmsComposer(
+      passengerPhone,
+      `Hi ${passengerName}! I am your PARA driver${driver?.vehicle_number ? ` (Plate: ${driver.vehicle_number})` : ''} and I am on my way to your pickup location.`,
+      'passenger'
+    );
   };
 
   const handleDriverCancelRide = () => {
@@ -174,8 +202,16 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
       setUpdating(true);
 
       if (ride.status === 'accepted') {
-        // Driver marks that they are now traveling to the pickup location
+        // Driver marks "On My Way" and notifies passenger in real-time chat
         await updateRideStatus(ride.ride_id, 'en_route_to_pickup');
+        if (user?.user_id) {
+          sendRideMessage({
+            ride_id: ride.ride_id,
+            sender_id: user.user_id,
+            sender_role: 'driver',
+            content: `I'm on my way to your pickup location! 🛺${driver.vehicle_number ? ` (Plate: ${driver.vehicle_number})` : ''}`,
+          }).catch(() => {});
+        }
       } else if (ride.status === 'en_route_to_pickup') {
         // Driver confirms passenger has boarded and starts the trip
         Alert.alert(
@@ -242,7 +278,7 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
     switch (ride.status) {
       case 'accepted':
         return {
-          title: 'Head to Pickup Location 🧭',
+          title: 'On My Way 🛺',
           variant: 'primary' as const,
         };
       case 'en_route_to_pickup':
@@ -304,20 +340,38 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
             </View>
             <View style={styles.contactActions}>
               <TouchableOpacity
-                style={[styles.contactBtn, styles.callBtn]}
-                onPress={handleCallPassenger}
+                style={[styles.contactBtn, styles.chatBtn]}
+                onPress={() => {
+                  setShowChatModal(true);
+                  setUnreadCount(0);
+                }}
                 activeOpacity={0.8}
               >
-                <Text style={styles.contactBtnIcon}>📞</Text>
-                <Text style={styles.contactBtnLabel}>Call</Text>
+                <Text style={styles.contactBtnIcon}>💬</Text>
+                <Text style={styles.contactBtnLabel}>Chat</Text>
+                {unreadCount > 0 && (
+                  <View style={styles.unreadBadge}>
+                    <Text style={styles.unreadBadgeText}>
+                      {unreadCount > 9 ? '9+' : unreadCount}
+                    </Text>
+                  </View>
+                )}
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.contactBtn, styles.smsBtn]}
                 onPress={handleSmsPassenger}
                 activeOpacity={0.8}
               >
-                <Text style={styles.contactBtnIcon}>💬</Text>
+                <Text style={styles.contactBtnIcon}>📱</Text>
                 <Text style={styles.contactBtnLabel}>SMS</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.contactBtn, styles.callBtn]}
+                onPress={handleCallPassenger}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.contactBtnIcon}>📞</Text>
+                <Text style={styles.contactBtnLabel}>Call</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -346,6 +400,21 @@ export const ActiveTripScreen: React.FC<Props> = ({ route, navigation }) => {
           )}
         </View>
       </View>
+
+      {/* In-App Real-time Chat with Passenger */}
+      {user?.user_id && (
+        <RideChatModal
+          visible={showChatModal}
+          rideId={ride.ride_id}
+          currentUserId={user.user_id}
+          currentUserRole="driver"
+          peerName={passengerName}
+          peerPhone={passengerPhone}
+          vehicleNumber={driver?.vehicle_number}
+          onClose={() => setShowChatModal(false)}
+          onMessagesRead={() => setUnreadCount(0)}
+        />
+      )}
     </SafeAreaView>
   );
 };
@@ -458,6 +527,24 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
   },
   smsBtn: {
     backgroundColor: '#0F766E',
+  },
+  chatBtn: {
+    backgroundColor: '#4F46E5',
+  },
+  unreadBadge: {
+    backgroundColor: '#EF4444',
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+    marginLeft: 4,
+  },
+  unreadBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '800',
   },
   contactBtnIcon: {
     fontSize: 12,

@@ -1,3 +1,4 @@
+import { describe, it, expect } from '@jest/globals';
 import { formatFullName } from '../formatters';
 import {
   registerPassengerSchema,
@@ -86,6 +87,7 @@ describe('Name Validation in Registration Schemas', () => {
       password: 'password123',
       license_number: 'N01-23-456789',
       vehicle_number: 'MKL-123',
+      vehicle_type: 'standard_tricycle',
       seat_capacity: 6,
     };
     const result = registerDriverSchema.safeParse(validDriver);

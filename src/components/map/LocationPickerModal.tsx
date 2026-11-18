@@ -17,10 +17,12 @@ import { getAllLocations } from '../../api/admin';
 import { Input } from '../common/Input';
 import { Button } from '../common/Button';
 import { getCurrentCoordinates, reverseGeocode } from '../../utils/location';
+import { DropPinMapModal } from './DropPinMapModal';
 
 interface LocationPickerModalProps {
   visible: boolean;
   title: string;
+  pinMode?: 'pickup' | 'dropoff';
   onSelect: (location: LocationItem) => void;
   onClose: () => void;
 }
@@ -34,6 +36,7 @@ import {
 export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   visible,
   title,
+  pinMode = 'pickup',
   onSelect,
   onClose,
 }) => {
@@ -43,6 +46,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   const [results, setResults] = useState<LocationItem[]>([]);
   const [searching, setSearching] = useState(false);
   const [gettingLocation, setGettingLocation] = useState(false);
+  const [showDropPin, setShowDropPin] = useState(false);
   const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>([]);
 
   useEffect(() => {
@@ -298,6 +302,22 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             </View>
           </TouchableOpacity>
 
+          {/* Interactive Drop Pin on Map Button */}
+          <TouchableOpacity
+            style={[styles.gpsButton, { borderColor: colors.primary }]}
+            onPress={() => setShowDropPin(true)}
+          >
+            <View style={styles.gpsIconCircle}>
+              <Text style={styles.gpsIcon}>{pinMode === 'pickup' ? '📍' : '🏁'}</Text>
+            </View>
+            <View style={styles.gpsDetails}>
+              <Text style={styles.gpsTitle}>Drop Pin on Map</Text>
+              <Text style={styles.gpsSubtitle}>
+                Drag or tap the map to choose exact {pinMode === 'pickup' ? 'pickup' : 'destination'} coordinates
+              </Text>
+            </View>
+          </TouchableOpacity>
+
           {/* Saved Places Quick Select */}
           {savedPlaces.length > 0 && (
             <View style={styles.savedPlacesContainer}>
@@ -415,6 +435,18 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
           />
         </View>
       </SafeAreaView>
+
+      <DropPinMapModal
+        visible={showDropPin}
+        mode={pinMode}
+        title={pinMode === 'pickup' ? 'Drop Pickup Pin' : 'Drop Destination Pin'}
+        onConfirm={(loc) => {
+          setShowDropPin(false);
+          onSelect(loc);
+          onClose();
+        }}
+        onClose={() => setShowDropPin(false)}
+      />
     </Modal>
   );
 };

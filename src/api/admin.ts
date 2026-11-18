@@ -1,6 +1,8 @@
 import { supabase } from './supabaseClient';
-import { FareSettings, LocationItem, Ride, UserProfile } from '../types';
+import { FareSettings, LocationItem, Ride, UserProfile, VehicleType } from '../types';
 import { formatFullName } from '../utils/formatters';
+import { DISPATCH_RADIUS_KM } from '../utils/constants';
+import { resolveDriverVehicleType } from '../utils/vehicleSelection';
 
 export interface CreateUserPayload {
   first_name?: string;
@@ -13,6 +15,7 @@ export interface CreateUserPayload {
   password: string;
   license_number?: string;
   vehicle_number?: string;
+  vehicle_type?: VehicleType;
   seat_capacity?: number;
 }
 
@@ -116,11 +119,15 @@ export async function adminCreateUser(payload: CreateUserPayload): Promise<UserP
   // 4. If driver, create driver record
   if (payload.role === 'driver') {
     const shortSuffix = userId.substring(0, 4).toUpperCase();
+    const resolvedVehicleType = resolveDriverVehicleType(payload.vehicle_type, payload.seat_capacity);
+    const effectiveCapacity =
+      resolvedVehicleType === 'turtle_cab' ? 5 : payload.seat_capacity || 6;
     await supabase.from('drivers').insert({
       user_id: userId,
       license_number: payload.license_number?.trim() || `LIC-${shortSuffix}`,
       vehicle_number: payload.vehicle_number?.trim() || `TR-${shortSuffix}`,
-      seat_capacity: payload.seat_capacity || 6,
+      vehicle_type: resolvedVehicleType,
+      seat_capacity: effectiveCapacity,
       status: 'offline',
       is_verified: true,
     });
@@ -211,7 +218,7 @@ export async function getFareSettings(): Promise<FareSettings> {
     base_distance_km: 2.0,
     rate_per_km: 8.0,
     rate_per_extra_passenger: 5.0,
-    match_radius_km: 3.5,
+    match_radius_km: DISPATCH_RADIUS_KM,
     request_timeout_seconds: 300,
     updated_at: new Date().toISOString(),
   };

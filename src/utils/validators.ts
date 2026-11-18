@@ -95,24 +95,35 @@ export const registerPassengerSchema = z.object({
   password: z.string().min(6, 'Password must be at least 6 characters'),
 });
 
-export const registerDriverSchema = z.object({
-  first_name: firstNameSchema,
-  middle_name: middleNameSchema,
-  last_name: lastNameSchema,
-  email: z
-    .string()
-    .min(1, 'Email is required')
-    .email('Please enter a valid email address'),
-  phone: phMobileNumberSchema,
-  password: z.string().min(6, 'Password must be at least 6 characters'),
-  license_number: z.string().min(4, 'License number is required'),
-  vehicle_number: z.string().min(3, 'Vehicle / Plate number is required'),
-  seat_capacity: z.coerce
-    .number({ invalid_type_error: 'Select a seat capacity' })
-    .int()
-    .min(5, 'Capacity must be at least 5')
-    .max(7, 'Capacity cannot exceed 7 seats'),
-});
+export const vehicleTypeSchema = z.enum(['turtle_cab', 'standard_tricycle']);
+
+export const registerDriverSchema = z
+  .object({
+    first_name: firstNameSchema,
+    middle_name: middleNameSchema,
+    last_name: lastNameSchema,
+    email: z
+      .string()
+      .min(1, 'Email is required')
+      .email('Please enter a valid email address'),
+    phone: phMobileNumberSchema,
+    password: z.string().min(6, 'Password must be at least 6 characters'),
+    license_number: z.string().min(4, 'License number is required'),
+    vehicle_number: z.string().min(3, 'Vehicle / Plate number is required'),
+    vehicle_type: vehicleTypeSchema,
+    seat_capacity: z.coerce
+      .number({ invalid_type_error: 'Select a seat capacity' })
+      .int()
+      .min(5, 'Capacity must be at least 5')
+      .max(7, 'Capacity cannot exceed 7 seats'),
+  })
+  .refine(
+    (data) => data.vehicle_type !== 'turtle_cab' || data.seat_capacity <= 5,
+    {
+      message: 'Turtle Cab maximum capacity is 5 seats',
+      path: ['seat_capacity'],
+    }
+  );
 
 export const bookingSchema = z.object({
   passenger_count: z.number().int().min(1).max(7),
@@ -182,22 +193,31 @@ export const locationSchema = z.object({
   ),
 });
 
-export const vehicleInfoSchema = z.object({
-  vehicle_number: z
-    .string()
-    .trim()
-    .min(1, 'Tricycle plate or body number is required'),
-  license_number: z
-    .string()
-    .trim()
-    .min(1, 'Driver license number is required'),
-  seat_capacity: numericField('Seat capacity')
-    .refine(Number.isInteger, 'Seat capacity must be a whole number')
-    .refine(
-      (n) => n >= TRICYCLE_SEAT_LIMITS.min && n <= TRICYCLE_SEAT_LIMITS.max,
-      `Seat capacity must be between ${TRICYCLE_SEAT_LIMITS.min} and ${TRICYCLE_SEAT_LIMITS.max}`,
-    ),
-});
+export const vehicleInfoSchema = z
+  .object({
+    vehicle_type: vehicleTypeSchema,
+    vehicle_number: z
+      .string()
+      .trim()
+      .min(1, 'Tricycle plate or body number is required'),
+    license_number: z
+      .string()
+      .trim()
+      .min(1, 'Driver license number is required'),
+    seat_capacity: numericField('Seat capacity')
+      .refine(Number.isInteger, 'Seat capacity must be a whole number')
+      .refine(
+        (n) => n >= TRICYCLE_SEAT_LIMITS.driverMinCapacity && n <= TRICYCLE_SEAT_LIMITS.driverMaxCapacity,
+        `Seat capacity must be between ${TRICYCLE_SEAT_LIMITS.driverMinCapacity} and ${TRICYCLE_SEAT_LIMITS.driverMaxCapacity}`,
+      ),
+  })
+  .refine(
+    (data) => data.vehicle_type !== 'turtle_cab' || data.seat_capacity <= TRICYCLE_SEAT_LIMITS.turtleCabMaxSeats,
+    {
+      message: 'Turtle Cab maximum capacity is 5 seats',
+      path: ['seat_capacity'],
+    }
+  );
 
 export type LoginFormData = z.infer<typeof loginSchema>;
 export type RegisterPassengerFormData = z.infer<typeof registerPassengerSchema>;
@@ -248,6 +268,7 @@ export const adminCreateUserSchema = z.object({
   password: z.string().min(6, 'Password must be at least 6 characters'),
   license_number: z.string().optional(),
   vehicle_number: z.string().optional(),
+  vehicle_type: vehicleTypeSchema.optional(),
   seat_capacity: z.coerce.number().int().min(5).max(7).optional(),
 });
 

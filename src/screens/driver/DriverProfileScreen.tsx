@@ -9,7 +9,7 @@ import {
   TouchableOpacity,
   Modal,
 } from 'react-native';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { typography, spacing, borderRadius, Colors } from '../../theme';
 import { Header } from '../../components/common/Header';
 import { Card } from '../../components/common/Card';
@@ -22,6 +22,7 @@ import { useTheme } from '../../hooks/useTheme';
 import { ProfileAvatar } from '../../components/common/ProfileAvatar';
 import { getDriverEarningsSummary } from '../../api/drivers';
 import { formatCurrency } from '../../utils/fareCalculator';
+import { getVehicleTypeDisplay, resolveDriverVehicleType } from '../../utils/vehicleSelection';
 import {
   vehicleInfoSchema,
   zodResolver,
@@ -55,23 +56,31 @@ export const DriverProfileScreen: React.FC = () => {
       .catch(() => {});
   }, [driver?.driver_id]);
 
-  const { control, handleSubmit, reset } = useForm<
+  const { control, handleSubmit, reset, setValue } = useForm<
     VehicleInfoFormValues,
     unknown,
     VehicleInfoFormData
   >({
     resolver: zodResolver(vehicleInfoSchema),
-    defaultValues: { vehicle_number: '', license_number: '', seat_capacity: '' },
+    defaultValues: {
+      vehicle_type: 'standard_tricycle',
+      vehicle_number: '',
+      license_number: '',
+      seat_capacity: '',
+    },
     mode: 'onBlur',
   });
+  const selectedVehicleType = useWatch({ control, name: 'vehicle_type' }) || 'standard_tricycle';
 
   const handleOpenEdit = () => {
+    const resolvedType = resolveDriverVehicleType(driver?.vehicle_type, driver?.seat_capacity);
     reset({
+      vehicle_type: resolvedType,
       vehicle_number:
         driver?.vehicle_number === 'PENDING' ? '' : driver?.vehicle_number || '',
       license_number:
         driver?.license_number === 'PENDING' ? '' : driver?.license_number || '',
-      seat_capacity: String(driver?.seat_capacity || 6),
+      seat_capacity: String(resolvedType === 'turtle_cab' ? 5 : driver?.seat_capacity || 6),
     });
     setEditModalVisible(true);
   };
@@ -84,9 +93,10 @@ export const DriverProfileScreen: React.FC = () => {
       const { error } = await supabase
         .from('drivers')
         .update({
+          vehicle_type: values.vehicle_type,
           vehicle_number: values.vehicle_number.toUpperCase(),
           license_number: values.license_number.toUpperCase(),
-          seat_capacity: values.seat_capacity,
+          seat_capacity: values.vehicle_type === 'turtle_cab' ? 5 : values.seat_capacity,
           is_verified: true,
           updated_at: new Date().toISOString(),
         })
@@ -178,6 +188,13 @@ export const DriverProfileScreen: React.FC = () => {
 
         <Card style={styles.infoCard}>
           <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Kind of Tricycle</Text>
+            <Text style={styles.infoValue}>
+              {getVehicleTypeDisplay(resolveDriverVehicleType(driver?.vehicle_type, driver?.seat_capacity)).fullText}
+            </Text>
+          </View>
+          <View style={styles.divider} />
+          <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Plate / Body Number</Text>
             <Text style={[styles.infoValue, driver?.vehicle_number === 'PENDING' ? { color: colors.warning } : undefined]}>
               {driver?.vehicle_number || 'Not set'}
@@ -235,6 +252,47 @@ export const DriverProfileScreen: React.FC = () => {
               <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>Edit Tricycle & License</Text>
               <TouchableOpacity onPress={() => setEditModalVisible(false)} style={styles.modalCloseBtn}>
                 <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={[styles.infoLabel, { marginBottom: spacing.xs }]}>Kind of Tricycle</Text>
+            <View style={styles.vehicleTypeRow}>
+              <TouchableOpacity
+                style={[
+                  styles.vehicleTypeBtn,
+                  selectedVehicleType === 'turtle_cab' && styles.vehicleTypeBtnActive,
+                ]}
+                onPress={() => {
+                  setValue('vehicle_type', 'turtle_cab');
+                  setValue('seat_capacity', '5');
+                }}
+              >
+                <Text
+                  style={[
+                    styles.vehicleTypeText,
+                    selectedVehicleType === 'turtle_cab' && styles.vehicleTypeTextActive,
+                  ]}
+                >
+                  🐢 Turtle Cab (Max 5)
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.vehicleTypeBtn,
+                  selectedVehicleType === 'standard_tricycle' && styles.vehicleTypeBtnActive,
+                ]}
+                onPress={() => {
+                  setValue('vehicle_type', 'standard_tricycle');
+                }}
+              >
+                <Text
+                  style={[
+                    styles.vehicleTypeText,
+                    selectedVehicleType === 'standard_tricycle' && styles.vehicleTypeTextActive,
+                  ]}
+                >
+                  🛺 Tricycle (Up to 7)
+                </Text>
               </TouchableOpacity>
             </View>
 
@@ -469,5 +527,32 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
   },
   modalSaveBtn: {
     flex: 1,
+  },
+  vehicleTypeRow: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    marginBottom: spacing.md,
+  },
+  vehicleTypeBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: spacing.xs,
+    borderRadius: borderRadius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    alignItems: 'center',
+  },
+  vehicleTypeBtnActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySubtle,
+  },
+  vehicleTypeText: {
+    ...typography.captionBold,
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  vehicleTypeTextActive: {
+    color: colors.primaryDark,
   },
 });

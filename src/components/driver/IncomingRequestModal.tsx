@@ -5,6 +5,7 @@ import { useTheme } from '../../hooks/useTheme';
 import { Ride } from '../../types';
 import { formatCurrency } from '../../utils/fareCalculator';
 import { formatSecondsToMinutes } from '../../utils/formatters';
+import { getVehicleTypeDisplay } from '../../utils/vehicleSelection';
 import { Button } from '../common/Button';
 import { DispatchSoundNotifier } from './DispatchSoundNotifier';
 
@@ -116,7 +117,9 @@ export const IncomingRequestModal: React.FC<IncomingRequestModalProps> = ({
               <Text style={styles.fareAmount}>{formatCurrency(Number(ride.fare))}</Text>
             </View>
             <View style={styles.capacityBadge}>
-              <Text style={styles.capacityText}>👥 {ride.passenger_count} Passenger(s)</Text>
+              <Text style={styles.capacityText}>
+                👥 {ride.passenger_count} Pax • {getVehicleTypeDisplay(ride.requested_vehicle_type).fullText}
+              </Text>
             </View>
           </View>
 

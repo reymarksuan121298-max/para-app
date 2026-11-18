@@ -95,6 +95,15 @@ android {
         }
     }
 
+    applicationVariants.all { variant ->
+        if (variant.buildType.name == "release") {
+            variant.outputs.all { output ->
+                def version = variant.versionName ?: getAppVersion()
+                outputFileName = "ParaApp-v${version}.apk"
+            }
+        }
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

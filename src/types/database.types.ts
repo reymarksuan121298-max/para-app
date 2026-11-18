@@ -3,6 +3,7 @@
 export type UserRole = 'passenger' | 'driver' | 'admin';
 export type UserStatus = 'active' | 'suspended' | 'pending_approval';
 export type DriverStatus = 'online' | 'offline' | 'on_trip';
+export type VehicleType = 'turtle_cab' | 'standard_tricycle';
 export type RideStatus =
   | 'pending'
   | 'accepted'
@@ -42,6 +43,7 @@ export interface DriverProfile {
   user_id: string;
   license_number: string;
   vehicle_number: string;
+  vehicle_type?: VehicleType;
   seat_capacity: number; // 5 to 7
   status: DriverStatus;
   current_lat?: number | null;
@@ -87,6 +89,7 @@ export interface Ride {
   dropoff_lat: number;
   dropoff_lng: number;
   passenger_count: number;
+  requested_vehicle_type?: VehicleType | 'any';
   estimated_distance_km: number;
   status: RideStatus;
   fare: number;
@@ -98,6 +101,16 @@ export interface Ride {
   cancelled_by?: 'passenger' | 'driver' | 'system' | null;
   passenger?: PassengerProfile;
   driver?: DriverProfile;
+}
+
+export interface RideMessage {
+  message_id: string;
+  ride_id: string;
+  sender_id: string;
+  sender_role: UserRole;
+  content: string;
+  is_read: boolean;
+  created_at: string;
 }
 
 export interface Payment {

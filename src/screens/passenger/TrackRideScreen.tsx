@@ -4,7 +4,6 @@ import {
   Text,
   StyleSheet,
   SafeAreaView,
-  TouchableOpacity,
   Alert,
 } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -17,10 +16,13 @@ import { MapViewContainer } from '../../components/map/MapViewContainer';
 import { RideStatusCard } from '../../components/ride/RideStatusCard';
 import { RatingModal } from '../../components/common/RatingModal';
 import { LoadingScreen } from '../../components/common/LoadingScreen';
+import { RideChatModal } from '../../components/chat/RideChatModal';
 import { useRealtimeRide } from '../../hooks/useRealtimeRide';
-import { cancelRide, rateRide } from '../../api/rides';
+import { rateRide } from '../../api/rides';
+import { getRideMessages, subscribeToRideMessages } from '../../api/messages';
 import { useRideStore } from '../../store/rideStore';
-import { getErrorMessage } from '../../utils/errors';
+import { useAuthStore } from '../../store/authStore';
+import { openPhoneDialer, openSmsComposer } from '../../utils/sms';
 
 type Props = NativeStackScreenProps<PassengerStackParamList, 'TrackRide'>;
 
@@ -28,11 +30,40 @@ export const TrackRideScreen: React.FC<Props> = ({ route, navigation }) => {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { rideId } = route.params;
+  const user = useAuthStore((s) => s.user);
   const { ride, loading } = useRealtimeRide(rideId);
   const setActiveRide = useRideStore((s) => s.setActiveRide);
 
-  const [cancelling, setCancelling] = useState(false);
   const [showRatingModal, setShowRatingModal] = useState(false);
+  const [showChatModal, setShowChatModal] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  // Track unread incoming messages from driver while chat modal is closed
+  useEffect(() => {
+    if (!rideId || !user?.user_id || !ride?.driver_id) return;
+
+    let mounted = true;
+    getRideMessages(rideId)
+      .then((msgs) => {
+        if (!mounted) return;
+        const unread = msgs.filter(
+          (m) => m.sender_id !== user.user_id && !m.is_read
+        ).length;
+        setUnreadCount(unread);
+      })
+      .catch(() => {});
+
+    const channel = subscribeToRideMessages(rideId, (msg) => {
+      if (msg.sender_id !== user.user_id && !showChatModal) {
+        setUnreadCount((c) => c + 1);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      channel.unsubscribe();
+    };
+  }, [rideId, user?.user_id, ride?.driver_id, showChatModal]);
 
   useEffect(() => {
     if (ride?.status === 'completed') {
@@ -56,7 +87,7 @@ export const TrackRideScreen: React.FC<Props> = ({ route, navigation }) => {
       setActiveRide(null);
       Alert.alert(
         'Booking Expired',
-        'No nearby driver was able to accept your booking request in time. Please try booking again.',
+        'No nearby driver within 300m was able to accept your booking request in time. Please try booking again.',
         [
           {
             text: 'Return Home',
@@ -66,32 +97,6 @@ export const TrackRideScreen: React.FC<Props> = ({ route, navigation }) => {
       );
     }
   }, [ride?.status, ride?.cancel_reason, setActiveRide, navigation]);
-
-  const handleCancelRide = () => {
-    Alert.alert(
-      'Cancel Booking',
-      'Are you sure you want to cancel this tricycle booking request?',
-      [
-        { text: 'No, Keep It', style: 'cancel' },
-        {
-          text: 'Yes, Cancel',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              setCancelling(true);
-              await cancelRide(rideId, 'Cancelled by passenger', 'passenger');
-              setActiveRide(null);
-              navigation.navigate('PassengerHome');
-            } catch (err) {
-              Alert.alert('Error', getErrorMessage(err, 'Failed to cancel booking'));
-            } finally {
-              setCancelling(false);
-            }
-          },
-        },
-      ]
-    );
-  };
 
   const handleRatingSubmit = async (stars: number, comment?: string) => {
     try {
@@ -142,10 +147,22 @@ export const TrackRideScreen: React.FC<Props> = ({ route, navigation }) => {
         }
       : null;
 
-  const canCancel =
-    ride.status === 'pending' ||
-    ride.status === 'accepted' ||
-    ride.status === 'en_route_to_pickup';
+  const driverName = ride.driver?.user?.name || 'Your Driver';
+  const driverPhone = ride.driver?.user?.phone;
+
+  const handleOpenSmsDriver = () => {
+    openSmsComposer(
+      driverPhone,
+      `Hi ${driverName}, I am your PARA passenger waiting at ${ride.pickup_address}.`,
+      'driver'
+    );
+  };
+
+  const handleCallDriver = () => {
+    openPhoneDialer(driverPhone, 'driver');
+  };
+
+  const isDriverOnTheWay = ride.status === 'en_route_to_pickup';
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -161,26 +178,64 @@ export const TrackRideScreen: React.FC<Props> = ({ route, navigation }) => {
           driverCoord={driverCoords}
         />
 
-        {/* Bottom Status & Info Sheet */}
-        <View style={styles.bottomSheet}>
-          <RideStatusCard ride={ride} />
+        {/* Prominent "Driver is On The Way!" Floating Banner */}
+        {isDriverOnTheWay && (
+          <View style={styles.onTheWayBanner}>
+            <Text style={styles.onTheWayEmoji}>🛺💨</Text>
+            <View style={styles.onTheWayTextWrap}>
+              <Text style={styles.onTheWayTitle}>Driver is On The Way!</Text>
+              <Text style={styles.onTheWaySub}>
+                {driverName} is heading to your pickup pin now.
+              </Text>
+            </View>
+          </View>
+        )}
 
-          {canCancel && (
-            <Button
-              title="Cancel Booking"
-              variant="danger"
-              onPress={handleCancelRide}
-              loading={cancelling}
-              style={styles.cancelBtn}
-            />
-          )}
+        {/* Bottom Status & Driver Details Sheet (Cancellation disabled for passengers) */}
+        <View style={styles.bottomSheet}>
+          <RideStatusCard
+            ride={ride}
+            showDriverDetails={true}
+            unreadMessagesCount={unreadCount}
+            onChatDriver={
+              ride.driver
+                ? () => {
+                    setShowChatModal(true);
+                    setUnreadCount(0);
+                  }
+                : undefined
+            }
+            onSmsDriver={ride.driver ? handleOpenSmsDriver : undefined}
+            onCallDriver={ride.driver ? handleCallDriver : undefined}
+          />
+
+          <View style={styles.noCancelNotice}>
+            <Text style={styles.noCancelText}>
+              🔒 Active bookings cannot be cancelled by passengers. Use Chat or SMS to coordinate with your driver.
+            </Text>
+          </View>
         </View>
       </View>
+
+      {/* In-App Real-time Messaging Modal */}
+      {ride.driver && user?.user_id && (
+        <RideChatModal
+          visible={showChatModal}
+          rideId={ride.ride_id}
+          currentUserId={user.user_id}
+          currentUserRole="passenger"
+          peerName={driverName}
+          peerPhone={driverPhone}
+          vehicleNumber={ride.driver.vehicle_number}
+          onClose={() => setShowChatModal(false)}
+          onMessagesRead={() => setUnreadCount(0)}
+        />
+      )}
 
       {/* Rating Modal on completion */}
       <RatingModal
         visible={showRatingModal}
-        driverName={ride.driver?.user?.name || 'Your Driver'}
+        driverName={driverName}
         onSubmit={handleRatingSubmit}
         onClose={() => {
           setShowRatingModal(false);
@@ -191,44 +246,89 @@ export const TrackRideScreen: React.FC<Props> = ({ route, navigation }) => {
   );
 };
 
-const makeStyles = (colors: Colors) => StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  mapContainer: {
-    flex: 1,
-    position: 'relative',
-  },
-  bottomSheet: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: borderRadius.xl,
-    borderTopRightRadius: borderRadius.xl,
-    padding: spacing.md,
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  cancelBtn: {
-    marginTop: spacing.xs,
-  },
-  emptyContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.xl,
-  },
-  emptyText: {
-    ...typography.body,
-    color: colors.textSecondary,
-    marginBottom: spacing.md,
-  },
-  backHomeBtn: {
-    minWidth: 160,
-  },
-});
+const makeStyles = (colors: Colors) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    mapContainer: {
+      flex: 1,
+      position: 'relative',
+    },
+    onTheWayBanner: {
+      position: 'absolute',
+      top: spacing.md,
+      left: spacing.md,
+      right: spacing.md,
+      backgroundColor: '#4F46E5',
+      borderRadius: borderRadius.lg,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      flexDirection: 'row',
+      alignItems: 'center',
+      shadowColor: '#000',
+      shadowOpacity: 0.25,
+      shadowRadius: 8,
+      elevation: 6,
+    },
+    onTheWayEmoji: {
+      fontSize: 26,
+      marginRight: spacing.sm,
+    },
+    onTheWayTextWrap: {
+      flex: 1,
+    },
+    onTheWayTitle: {
+      ...typography.bodyBold,
+      color: '#FFFFFF',
+    },
+    onTheWaySub: {
+      ...typography.caption,
+      color: '#E0E7FF',
+      marginTop: 1,
+    },
+    bottomSheet: {
+      position: 'absolute',
+      bottom: 0,
+      left: 0,
+      right: 0,
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: borderRadius.xl,
+      borderTopRightRadius: borderRadius.xl,
+      padding: spacing.md,
+      shadowColor: '#0F172A',
+      shadowOpacity: 0.15,
+      shadowRadius: 12,
+      elevation: 8,
+    },
+    noCancelNotice: {
+      marginTop: spacing.xs,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 6,
+      borderRadius: borderRadius.md,
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+    },
+    noCancelText: {
+      ...typography.caption,
+      fontSize: 11,
+      color: colors.textSecondary,
+      textAlign: 'center',
+    },
+    emptyContainer: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: spacing.xl,
+    },
+    emptyText: {
+      ...typography.body,
+      color: colors.textSecondary,
+      marginBottom: spacing.md,
+    },
+    backHomeBtn: {
+      minWidth: 160,
+    },
+  });

@@ -65,12 +65,14 @@ export const ManageUsersScreen: React.FC = () => {
       password: '',
       license_number: '',
       vehicle_number: '',
+      vehicle_type: 'standard_tricycle',
       seat_capacity: 6,
     },
     mode: 'onBlur',
   });
 
   const selectedRole = watch('role');
+  const selectedVehicleType = watch('vehicle_type') || 'standard_tricycle';
 
   const fetchUsers = async () => {
     try {
@@ -99,6 +101,7 @@ export const ManageUsersScreen: React.FC = () => {
       password: '',
       license_number: '',
       vehicle_number: '',
+      vehicle_type: 'standard_tricycle',
       seat_capacity: 6,
     });
     setSubmitError(null);
@@ -123,7 +126,13 @@ export const ManageUsersScreen: React.FC = () => {
         password: values.password,
         license_number: values.license_number?.trim(),
         vehicle_number: values.vehicle_number?.trim(),
-        seat_capacity: values.seat_capacity ? Number(values.seat_capacity) : 6,
+        vehicle_type: values.vehicle_type || 'standard_tricycle',
+        seat_capacity:
+          values.vehicle_type === 'turtle_cab'
+            ? 5
+            : values.seat_capacity
+            ? Number(values.seat_capacity)
+            : 6,
       });
 
       setShowAddModal(false);
@@ -448,6 +457,50 @@ export const ManageUsersScreen: React.FC = () => {
                 <View style={styles.driverSection}>
                   <Text style={styles.driverSectionTitle}>Driver & Vehicle Info</Text>
 
+                  <Text style={styles.fieldLabel}>Kind of Tricycle</Text>
+                  <View style={styles.capacityRow}>
+                    <TouchableOpacity
+                      style={[
+                        styles.capBtn,
+                        selectedVehicleType === 'turtle_cab' && styles.capBtnActive,
+                      ]}
+                      onPress={() => {
+                        setValue('vehicle_type', 'turtle_cab');
+                        setValue('seat_capacity', 5);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.capBtnText,
+                          selectedVehicleType === 'turtle_cab' && styles.capBtnTextActive,
+                        ]}
+                      >
+                        🐢 Turtle Cab (Max 5)
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[
+                        styles.capBtn,
+                        selectedVehicleType === 'standard_tricycle' && styles.capBtnActive,
+                      ]}
+                      onPress={() => {
+                        setValue('vehicle_type', 'standard_tricycle');
+                        if ((watch('seat_capacity') ?? 5) < 6) {
+                          setValue('seat_capacity', 7);
+                        }
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.capBtnText,
+                          selectedVehicleType === 'standard_tricycle' && styles.capBtnTextActive,
+                        ]}
+                      >
+                        🛺 Tricycle (Up to 7)
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
                   <FormInput
                     control={control}
                     name="license_number"
@@ -464,7 +517,7 @@ export const ManageUsersScreen: React.FC = () => {
 
                   <Text style={styles.fieldLabel}>Seat Capacity</Text>
                   <View style={styles.capacityRow}>
-                    {[5, 6, 7].map((cap) => (
+                    {(selectedVehicleType === 'turtle_cab' ? [5] : [5, 6, 7]).map((cap) => (
                       <TouchableOpacity
                         key={cap}
                         style={[

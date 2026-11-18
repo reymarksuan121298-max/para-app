@@ -52,11 +52,13 @@ export const RegisterScreen: React.FC<Props> = ({ route, navigation }) => {
       password: '',
       license_number: '',
       vehicle_number: '',
+      vehicle_type: 'standard_tricycle',
       seat_capacity: 6,
     },
     mode: 'onBlur',
   });
   const seatCapacity = useWatch({ control, name: 'seat_capacity' });
+  const vehicleType = useWatch({ control, name: 'vehicle_type' }) || 'standard_tricycle';
 
   const [loading, setLoading] = useState(false);
   // Server-side failures (duplicate email, network) live outside field validation.
@@ -128,7 +130,11 @@ export const RegisterScreen: React.FC<Props> = ({ route, navigation }) => {
         password: pendingValues.password,
         license_number: (pendingValues.license_number ?? '').trim(),
         vehicle_number: (pendingValues.vehicle_number ?? '').trim(),
-        seat_capacity: pendingValues.seat_capacity ?? 6,
+        vehicle_type: pendingValues.vehicle_type ?? 'standard_tricycle',
+        seat_capacity:
+          pendingValues.vehicle_type === 'turtle_cab'
+            ? 5
+            : pendingValues.seat_capacity ?? 6,
       });
       setAuthenticatedSession(user, { driver });
     }
@@ -252,6 +258,50 @@ export const RegisterScreen: React.FC<Props> = ({ route, navigation }) => {
             <View style={styles.driverSection}>
               <Text style={styles.sectionTitle}>Tricycle & License Details</Text>
 
+              <Text style={styles.capacityLabel}>Kind of Tricycle</Text>
+              <View style={styles.capacitySelector}>
+                <TouchableOpacity
+                  style={[
+                    styles.capBtn,
+                    vehicleType === 'turtle_cab' && styles.capBtnActive,
+                  ]}
+                  onPress={() => {
+                    setValue('vehicle_type', 'turtle_cab');
+                    setValue('seat_capacity', 5);
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.capText,
+                      vehicleType === 'turtle_cab' && styles.capTextActive,
+                    ]}
+                  >
+                    🐢 Turtle Cab (Max 5)
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.capBtn,
+                    vehicleType === 'standard_tricycle' && styles.capBtnActive,
+                  ]}
+                  onPress={() => {
+                    setValue('vehicle_type', 'standard_tricycle');
+                    if (!seatCapacity || seatCapacity < 6) {
+                      setValue('seat_capacity', 7);
+                    }
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.capText,
+                      vehicleType === 'standard_tricycle' && styles.capTextActive,
+                    ]}
+                  >
+                    🛺 Tricycle (Up to 7)
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
               <FormInput
                 control={control}
                 name="license_number"
@@ -268,9 +318,13 @@ export const RegisterScreen: React.FC<Props> = ({ route, navigation }) => {
                 autoCapitalize="characters"
               />
 
-              <Text style={styles.capacityLabel}>Seat Capacity (5 to 7 passengers)</Text>
+              <Text style={styles.capacityLabel}>
+                {vehicleType === 'turtle_cab'
+                  ? 'Seat Capacity (Turtle Cab max 5 seats)'
+                  : 'Seat Capacity (5 to 7 passengers)'}
+              </Text>
               <View style={styles.capacitySelector}>
-                {[5, 6, 7].map((cap) => (
+                {(vehicleType === 'turtle_cab' ? [5] : [5, 6, 7]).map((cap) => (
                   <TouchableOpacity
                     key={cap}
                     style={[

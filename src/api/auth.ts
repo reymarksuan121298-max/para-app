@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabaseClient';
-import { DriverProfile, PassengerProfile, UserProfile, UserRole } from '../types';
+import { DriverProfile, PassengerProfile, UserProfile, UserRole, VehicleType } from '../types';
 import { formatFullName } from '../utils/formatters';
+import { resolveDriverVehicleType } from '../utils/vehicleSelection';
 
 const SESSION_KEY = '@para_auth_user_id';
 
@@ -23,6 +24,7 @@ export interface SignUpDriverData {
   password?: string;
   license_number: string;
   vehicle_number: string;
+  vehicle_type?: VehicleType;
   seat_capacity: number;
 }
 
@@ -296,12 +298,26 @@ export async function signUpPassenger(payload: SignUpPassengerData): Promise<{ u
 }
 
 export async function signUpDriver(payload: SignUpDriverData): Promise<{ user: UserProfile; driver: DriverProfile }> {
-  const { first_name, middle_name, last_name, email, phone, password, license_number, vehicle_number, seat_capacity } = payload;
+  const {
+    first_name,
+    middle_name,
+    last_name,
+    email,
+    phone,
+    password,
+    license_number,
+    vehicle_number,
+    vehicle_type,
+    seat_capacity,
+  } = payload;
   const normalizedEmail = email.trim().toLowerCase();
   const trimmedFirstName = first_name.trim();
   const trimmedMiddleName = middle_name?.trim() || undefined;
   const trimmedLastName = last_name.trim();
   const fullName = formatFullName(trimmedFirstName, trimmedMiddleName, trimmedLastName);
+  const resolvedVehicleType = resolveDriverVehicleType(vehicle_type, seat_capacity);
+  const effectiveCapacity =
+    resolvedVehicleType === 'turtle_cab' ? 5 : Number(seat_capacity) || 6;
 
   // The account must exist in Supabase Auth so it can sign in after the
   // EmailJS verification step.
@@ -343,7 +359,8 @@ export async function signUpDriver(payload: SignUpDriverData): Promise<{ user: U
       user_id: userId,
       license_number: license_number.trim(),
       vehicle_number: vehicle_number.trim(),
-      seat_capacity: Number(seat_capacity) || 6,
+      vehicle_type: resolvedVehicleType,
+      seat_capacity: effectiveCapacity,
       status: 'offline',
       is_verified: true,
       updated_at: new Date().toISOString(),

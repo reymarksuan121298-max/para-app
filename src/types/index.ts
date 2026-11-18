@@ -1,3 +1,5 @@
+import type { VehicleType } from './database.types';
+
 export * from './database.types';
 export * from './navigation.types';
 
@@ -12,6 +14,7 @@ export interface NearbyDriver {
   driver_name: string;
   phone: string;
   vehicle_number: string;
+  vehicle_type?: VehicleType;
   license_number: string;
   seat_capacity: number;
   current_lat: number;
