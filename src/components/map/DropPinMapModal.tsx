@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   View,
@@ -23,6 +23,98 @@ import { getCurrentCoordinates, reverseGeocode } from '../../utils/location';
 import { MAKILALA_COORDINATES } from '../../utils/constants';
 import { isPointInsideRegion } from '../../utils/regions';
 
+// Static HTML + source object reference so Android WebView NEVER reloads on React re-renders
+const STATIC_DROP_PIN_HTML = `
+  <!DOCTYPE html>
+  <html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+      html, body, #map { width: 100%; height: 100%; margin: 0; padding: 0; background: #F1F5F9; }
+      .layer-toggle {
+        position: absolute; top: 12px; right: 12px; z-index: 1000;
+        background: #FFFFFF; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.18);
+        display: flex; overflow: hidden; border: 1px solid #E2E8F0;
+      }
+      .layer-btn {
+        border: none; background: transparent; padding: 7px 12px;
+        font-size: 12px; font-weight: 600; color: #475569; cursor: pointer;
+      }
+      .layer-btn.active { background: #0D9488; color: #FFFFFF; }
+    </style>
+  </head>
+  <body>
+    <div id="map"></div>
+    <div class="layer-toggle">
+      <button id="btnStreet" class="layer-btn active" onclick="switchLayer('street')">Street</button>
+      <button id="btnSat" class="layer-btn" onclick="switchLayer('satellite')">Satellite</button>
+    </div>
+    <script>
+      var map = L.map('map', {
+        zoomControl: false,
+        attributionControl: false,
+        trackResize: false
+      }).setView([${MAKILALA_COORDINATES.latitude}, ${MAKILALA_COORDINATES.longitude}], 16);
+
+      var streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+      var satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19 });
+
+      window.switchLayer = function(type) {
+        if (type === 'street') {
+          map.removeLayer(satLayer); streetLayer.addTo(map);
+          document.getElementById('btnStreet').classList.add('active');
+          document.getElementById('btnSat').classList.remove('active');
+        } else {
+          map.removeLayer(streetLayer); satLayer.addTo(map);
+          document.getElementById('btnSat').classList.add('active');
+          document.getElementById('btnStreet').classList.remove('active');
+        }
+      };
+
+      function postPin(lat, lng) {
+        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({
+            type: 'pin_moved',
+            latitude: lat,
+            longitude: lng
+          }));
+        }
+      }
+
+      map.on('dragstart', function() {
+        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'drag_start' }));
+        }
+      });
+
+      // Emit ONLY on explicit user gestures (dragend & click) — never on resize/programmatic moveend
+      map.on('dragend', function() {
+        var c = map.getCenter();
+        postPin(c.lat, c.lng);
+      });
+
+      map.on('click', function(e) {
+        map.panTo([e.latlng.lat, e.latlng.lng], { animate: true, duration: 0.25 });
+        postPin(e.latlng.lat, e.latlng.lng);
+      });
+
+      window.setPinCenter = function(lat, lng, animate) {
+        if (animate) {
+          map.flyTo([lat, lng], Math.max(map.getZoom(), 16), { duration: 0.35 });
+        } else {
+          map.setView([lat, lng], 16, { animate: false });
+        }
+      };
+    </script>
+  </body>
+  </html>
+`;
+
+const WEBVIEW_SOURCE = { html: STATIC_DROP_PIN_HTML };
+
 interface DropPinMapModalProps {
   visible: boolean;
   mode: 'pickup' | 'dropoff';
@@ -44,82 +136,133 @@ export const DropPinMapModal: React.FC<DropPinMapModalProps> = ({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const webViewRef = useRef<WebView>(null);
   const geocodeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const geocodeSeqRef = useRef(0);
+  const lastResolvedKeyRef = useRef<string | null>(null);
+  const mapLoadedRef = useRef(false);
+  const pendingCenterRef = useRef<{ latitude: number; longitude: number } | null>(null);
+  const wasVisibleRef = useRef(false);
+  const isOpenRef = useRef(false);
 
-  const defaultLat = initialCoord?.latitude ?? MAKILALA_COORDINATES.latitude;
-  const defaultLng = initialCoord?.longitude ?? MAKILALA_COORDINATES.longitude;
+  const initialLat = initialCoord?.latitude ?? null;
+  const initialLng = initialCoord?.longitude ?? null;
 
   const [pinnedCoord, setPinnedCoord] = useState<{ latitude: number; longitude: number }>({
-    latitude: defaultLat,
-    longitude: defaultLng,
+    latitude: initialLat ?? MAKILALA_COORDINATES.latitude,
+    longitude: initialLng ?? MAKILALA_COORDINATES.longitude,
   });
-  const [resolvedName, setResolvedName] = useState<string>('Move map to place pin');
-  const [resolvedAddress, setResolvedAddress] = useState<string>('Makilala, North Cotabato');
+  const [resolvedName, setResolvedName] = useState<string>('Makilala, North Cotabato');
+  const [resolvedAddress, setResolvedAddress] = useState<string>('Drag map or tap to drop pin');
   const [isDragging, setIsDragging] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [locatingGps, setLocatingGps] = useState(false);
   const [outOfRegion, setOutOfRegion] = useState(false);
 
-  const resolvePinAddress = (lat: number, lng: number) => {
+  const moveMapPin = useCallback((lat: number, lng: number, animate: boolean) => {
+    pendingCenterRef.current = { latitude: lat, longitude: lng };
+    if (mapLoadedRef.current) {
+      const js = `if (window.setPinCenter) { window.setPinCenter(${lat}, ${lng}, ${animate ? 'true' : 'false'}); } true;`;
+      webViewRef.current?.injectJavaScript(js);
+    }
+  }, []);
+
+  const resolvePinAddress = useCallback((lat: number, lng: number, force = false) => {
+    const coordKey = `${lat.toFixed(5)},${lng.toFixed(5)}`;
+    if (!force && lastResolvedKeyRef.current === coordKey) {
+      return;
+    }
+
     if (geocodeTimerRef.current) {
       clearTimeout(geocodeTimerRef.current);
+      geocodeTimerRef.current = null;
     }
 
     const inside = isPointInsideRegion(lat, lng);
     setOutOfRegion(!inside);
     if (!inside) {
+      lastResolvedKeyRef.current = coordKey;
       setResolving(false);
       setResolvedName('Outside Service Area');
       setResolvedAddress('Please move the pin inside Region 12 (SOCCSKSARGEN).');
       return;
     }
 
+    lastResolvedKeyRef.current = coordKey;
+    const reqId = ++geocodeSeqRef.current;
     setResolving(true);
+
     geocodeTimerRef.current = setTimeout(async () => {
       try {
         const result = await reverseGeocode(lat, lng);
+        if (!isOpenRef.current || geocodeSeqRef.current !== reqId) return;
         setResolvedName(result.name || 'Pinned Location');
         setResolvedAddress(result.fullAddress || `${lat.toFixed(5)}, ${lng.toFixed(5)}`);
       } catch {
+        if (!isOpenRef.current || geocodeSeqRef.current !== reqId) return;
         setResolvedName('Pinned Location');
         setResolvedAddress(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
       } finally {
-        setResolving(false);
+        if (isOpenRef.current && geocodeSeqRef.current === reqId) {
+          setResolving(false);
+        }
       }
     }, 350);
-  };
+  }, []);
 
+  // Initialize strictly once when modal transitions from closed -> open
   useEffect(() => {
+    isOpenRef.current = visible;
     if (!visible) {
+      wasVisibleRef.current = false;
+      mapLoadedRef.current = false;
+      lastResolvedKeyRef.current = null;
+      geocodeSeqRef.current += 1;
       if (geocodeTimerRef.current) {
         clearTimeout(geocodeTimerRef.current);
+        geocodeTimerRef.current = null;
       }
+      setResolving(false);
+      setIsDragging(false);
       return;
     }
 
-    const startLat = initialCoord?.latitude ?? MAKILALA_COORDINATES.latitude;
-    const startLng = initialCoord?.longitude ?? MAKILALA_COORDINATES.longitude;
-    setPinnedCoord({ latitude: startLat, longitude: startLng });
-    resolvePinAddress(startLat, startLng);
+    if (wasVisibleRef.current) {
+      return;
+    }
+    wasVisibleRef.current = true;
 
-    if (!initialCoord) {
+    const startLat = initialLat ?? MAKILALA_COORDINATES.latitude;
+    const startLng = initialLng ?? MAKILALA_COORDINATES.longitude;
+    setPinnedCoord({ latitude: startLat, longitude: startLng });
+    moveMapPin(startLat, startLng, false);
+    resolvePinAddress(startLat, startLng, true);
+
+    let cancelled = false;
+    if (initialLat === null || initialLng === null) {
       getCurrentCoordinates()
         .then((coords) => {
-          if (coords && isPointInsideRegion(coords.latitude, coords.longitude)) {
+          if (cancelled || !coords) return;
+          if (isPointInsideRegion(coords.latitude, coords.longitude)) {
             setPinnedCoord(coords);
-            resolvePinAddress(coords.latitude, coords.longitude);
-            const js = `if (window.flyToPin) { window.flyToPin(${coords.latitude}, ${coords.longitude}); }`;
-            webViewRef.current?.injectJavaScript(js);
+            moveMapPin(coords.latitude, coords.longitude, true);
+            resolvePinAddress(coords.latitude, coords.longitude, true);
           }
         })
         .catch(() => {});
     }
 
     return () => {
-      if (geocodeTimerRef.current) {
-        clearTimeout(geocodeTimerRef.current);
-      }
+      cancelled = true;
     };
-  }, [visible, initialCoord]);
+  }, [visible, initialLat, initialLng, moveMapPin, resolvePinAddress]);
+
+  const handleMapLoadEnd = useCallback(() => {
+    mapLoadedRef.current = true;
+    const target = pendingCenterRef.current;
+    if (target) {
+      const js = `if (window.setPinCenter) { window.setPinCenter(${target.latitude}, ${target.longitude}, false); } true;`;
+      webViewRef.current?.injectJavaScript(js);
+    }
+  }, []);
 
   const handleRecenterGps = async () => {
     try {
@@ -137,36 +280,38 @@ export const DropPinMapModal: React.FC<DropPinMapModalProps> = ({
         return;
       }
       setPinnedCoord(coords);
-      resolvePinAddress(coords.latitude, coords.longitude);
-      const js = `if (window.flyToPin) { window.flyToPin(${coords.latitude}, ${coords.longitude}); }`;
-      webViewRef.current?.injectJavaScript(js);
+      moveMapPin(coords.latitude, coords.longitude, true);
+      resolvePinAddress(coords.latitude, coords.longitude, true);
     } finally {
       setLocatingGps(false);
     }
   };
 
-  const handleWebViewMessage = (event: WebViewMessageEvent) => {
-    try {
-      const payload = JSON.parse(event.nativeEvent.data) as {
-        type?: string;
-        latitude?: number;
-        longitude?: number;
-      };
-      if (payload.type === 'drag_start') {
-        setIsDragging(true);
-      } else if (
-        payload.type === 'pin_moved' &&
-        typeof payload.latitude === 'number' &&
-        typeof payload.longitude === 'number'
-      ) {
-        setIsDragging(false);
-        setPinnedCoord({ latitude: payload.latitude, longitude: payload.longitude });
-        resolvePinAddress(payload.latitude, payload.longitude);
+  const handleWebViewMessage = useCallback(
+    (event: WebViewMessageEvent) => {
+      try {
+        const payload = JSON.parse(event.nativeEvent.data) as {
+          type?: string;
+          latitude?: number;
+          longitude?: number;
+        };
+        if (payload.type === 'drag_start') {
+          setIsDragging(true);
+        } else if (
+          payload.type === 'pin_moved' &&
+          typeof payload.latitude === 'number' &&
+          typeof payload.longitude === 'number'
+        ) {
+          setIsDragging(false);
+          setPinnedCoord({ latitude: payload.latitude, longitude: payload.longitude });
+          resolvePinAddress(payload.latitude, payload.longitude);
+        }
+      } catch {
+        // ignore malformed messages
       }
-    } catch {
-      // ignore malformed messages
-    }
-  };
+    },
+    [resolvePinAddress]
+  );
 
   const handleConfirmPin = () => {
     if (outOfRegion) {
@@ -178,10 +323,11 @@ export const DropPinMapModal: React.FC<DropPinMapModalProps> = ({
     }
 
     const pinIcon = mode === 'pickup' ? '🟢' : '🔴';
+    const fallbackCoordLabel = `${pinnedCoord.latitude.toFixed(5)}, ${pinnedCoord.longitude.toFixed(5)}`;
     const selectedItem: LocationItem = {
       location_id: `pin-${mode}-${Date.now()}`,
-      name: `${pinIcon} ${resolvedName}`,
-      address: resolvedAddress,
+      name: `${pinIcon} ${resolving ? 'Pinned Location' : resolvedName}`,
+      address: resolving ? fallbackCoordLabel : resolvedAddress,
       latitude: pinnedCoord.latitude,
       longitude: pinnedCoord.longitude,
       is_popular: false,
@@ -191,83 +337,6 @@ export const DropPinMapModal: React.FC<DropPinMapModalProps> = ({
     onConfirm(selectedItem);
     onClose();
   };
-
-  const mapHtml = useMemo(
-    () => `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-        <style>
-          html, body, #map { width: 100%; height: 100%; margin: 0; padding: 0; background: #F1F5F9; }
-          .layer-toggle {
-            position: absolute; top: 12px; right: 12px; z-index: 1000;
-            background: #FFFFFF; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.18);
-            display: flex; overflow: hidden; border: 1px solid #E2E8F0;
-          }
-          .layer-btn {
-            border: none; background: transparent; padding: 7px 12px;
-            font-size: 12px; font-weight: 600; color: #475569; cursor: pointer;
-          }
-          .layer-btn.active { background: #0D9488; color: #FFFFFF; }
-        </style>
-      </head>
-      <body>
-        <div id="map"></div>
-        <div class="layer-toggle">
-          <button id="btnStreet" class="layer-btn active" onclick="switchLayer('street')">Street</button>
-          <button id="btnSat" class="layer-btn" onclick="switchLayer('satellite')">Satellite</button>
-        </div>
-        <script>
-          var map = L.map('map', { zoomControl: false, attributionControl: false })
-            .setView([${defaultLat}, ${defaultLng}], 17);
-
-          var streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
-          var satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19 });
-
-          window.switchLayer = function(type) {
-            if (type === 'street') {
-              map.removeLayer(satLayer); streetLayer.addTo(map);
-              document.getElementById('btnStreet').classList.add('active');
-              document.getElementById('btnSat').classList.remove('active');
-            } else {
-              map.removeLayer(streetLayer); satLayer.addTo(map);
-              document.getElementById('btnSat').classList.add('active');
-              document.getElementById('btnStreet').classList.remove('active');
-            }
-          };
-
-          function postCenter() {
-            var c = map.getCenter();
-            window.ReactNativeWebView.postMessage(JSON.stringify({
-              type: 'pin_moved',
-              latitude: c.lat,
-              longitude: c.lng
-            }));
-          }
-
-          map.on('movestart', function() {
-            window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'drag_start' }));
-          });
-
-          map.on('moveend', postCenter);
-
-          map.on('click', function(e) {
-            map.flyTo([e.latlng.lat, e.latlng.lng], Math.max(map.getZoom(), 17), { duration: 0.35 });
-          });
-
-          window.flyToPin = function(lat, lng) {
-            map.flyTo([lat, lng], 17, { duration: 0.4 });
-          };
-        </script>
-      </body>
-      </html>
-    `,
-    [defaultLat, defaultLng]
-  );
 
   const isPickup = mode === 'pickup';
 
@@ -290,10 +359,11 @@ export const DropPinMapModal: React.FC<DropPinMapModalProps> = ({
           <TypedWebView
             ref={webViewRef}
             originWhitelist={['*']}
-            source={{ html: mapHtml }}
+            source={WEBVIEW_SOURCE}
             style={styles.webview}
             javaScriptEnabled
             domStorageEnabled
+            onLoadEnd={handleMapLoadEnd}
             onMessage={handleWebViewMessage}
           />
 
@@ -341,27 +411,28 @@ export const DropPinMapModal: React.FC<DropPinMapModalProps> = ({
               ]}
             />
             <View style={styles.addressDetails}>
-              <Text style={styles.addressLabel}>
-                {isPickup ? 'PINNED PICKUP POINT' : 'PINNED DESTINATION'}
-              </Text>
-              {resolving ? (
-                <View style={styles.resolvingRow}>
-                  <ActivityIndicator size="small" color={colors.primary} />
-                  <Text style={styles.resolvingText}>Finding address...</Text>
-                </View>
-              ) : (
-                <>
-                  <Text
-                    style={[styles.addressTitle, outOfRegion && { color: colors.danger }]}
-                    numberOfLines={1}
-                  >
-                    {resolvedName}
-                  </Text>
-                  <Text style={styles.addressSubtitle} numberOfLines={2}>
-                    {resolvedAddress}
-                  </Text>
-                </>
-              )}
+              <View style={styles.labelRow}>
+                <Text style={styles.addressLabel}>
+                  {isPickup ? 'PINNED PICKUP POINT' : 'PINNED DESTINATION'}
+                </Text>
+                {resolving && (
+                  <View style={styles.resolvingBadge}>
+                    <ActivityIndicator size="small" color={colors.primary} />
+                    <Text style={styles.resolvingText}>Updating...</Text>
+                  </View>
+                )}
+              </View>
+              <View style={styles.addressPreviewBox}>
+                <Text
+                  style={[styles.addressTitle, outOfRegion && { color: colors.danger }]}
+                  numberOfLines={1}
+                >
+                  {resolvedName}
+                </Text>
+                <Text style={styles.addressSubtitle} numberOfLines={2}>
+                  {resolvedAddress}
+                </Text>
+              </View>
               <Text style={styles.coordsText}>
                 {pinnedCoord.latitude.toFixed(5)}, {pinnedCoord.longitude.toFixed(5)}
               </Text>
@@ -377,7 +448,7 @@ export const DropPinMapModal: React.FC<DropPinMapModalProps> = ({
                 : 'Confirm Destination Pin 🏁'
             }
             onPress={handleConfirmPin}
-            disabled={outOfRegion || resolving}
+            disabled={outOfRegion}
             size="lg"
           />
         </View>
@@ -517,11 +588,26 @@ const makeStyles = (colors: Colors) =>
     addressDetails: {
       flex: 1,
     },
+    labelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      height: 18,
+    },
     addressLabel: {
       ...typography.captionBold,
       fontSize: 11,
       color: colors.textMuted,
       letterSpacing: 0.4,
+    },
+    resolvingBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    addressPreviewBox: {
+      height: 58,
+      justifyContent: 'center',
     },
     addressTitle: {
       ...typography.bodyBold,
@@ -539,14 +625,9 @@ const makeStyles = (colors: Colors) =>
       color: colors.textMuted,
       marginTop: 4,
     },
-    resolvingRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.xs,
-      marginTop: 4,
-    },
     resolvingText: {
       ...typography.caption,
+      fontSize: 11,
       color: colors.primary,
     },
   });

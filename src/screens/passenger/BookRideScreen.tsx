@@ -79,6 +79,16 @@ export const BookRideScreen: React.FC<Props> = ({ navigation }) => {
     [passengerCount]
   );
 
+  const dropPinInitialCoord = useMemo(() => {
+    if (dropPinMode === 'pickup' && pickup) {
+      return { latitude: Number(pickup.latitude), longitude: Number(pickup.longitude) };
+    }
+    if (dropPinMode === 'dropoff' && dropoff) {
+      return { latitude: Number(dropoff.latitude), longitude: Number(dropoff.longitude) };
+    }
+    return null;
+  }, [dropPinMode, pickup?.latitude, pickup?.longitude, dropoff?.latitude, dropoff?.longitude]);
+
   const handlePassengerCountChange = (nextCount: number) => {
     const clamped = Math.max(1, Math.min(7, nextCount));
     setVehicleType((prevType) =>
@@ -469,13 +479,7 @@ export const BookRideScreen: React.FC<Props> = ({ navigation }) => {
         visible={dropPinMode !== null}
         mode={dropPinMode || 'pickup'}
         title={dropPinMode === 'pickup' ? 'Drop Pickup Pin' : 'Drop Destination Pin'}
-        initialCoord={
-          dropPinMode === 'pickup' && pickup
-            ? { latitude: Number(pickup.latitude), longitude: Number(pickup.longitude) }
-            : dropPinMode === 'dropoff' && dropoff
-            ? { latitude: Number(dropoff.latitude), longitude: Number(dropoff.longitude) }
-            : null
-        }
+        initialCoord={dropPinInitialCoord}
         onConfirm={(loc) => {
           if (dropPinMode === 'pickup') setPickup(loc);
           else setDropoff(loc);
